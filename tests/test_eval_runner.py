@@ -9,13 +9,18 @@ from eval.baseline import FileBM25, tokenise
 from eval.corpus import location_exists
 from eval.questions import Question, load_questions
 from eval.run import (
+    ANSWERS_END,
+    ANSWERS_START,
     K_HIT,
     citation_is_valid,
     evaluate,
+    extract_answers_section,
     first_expected_rank,
     load_search,
+    location_matches,
     main,
     render_markdown,
+    render_table,
 )
 from eval.run_types import Hit, SearchFn, SearchResult
 
@@ -102,7 +107,7 @@ def test_hit_rate_is_split_by_question_wording() -> None:
         "direct (source wording)": (1, 1),
         "paraphrase (plain wording)": (0, 1),
     }
-    assert "| Question wording | Hit rate @5 |" in render_markdown(report, None, CORPUS)
+    assert "| Question wording | Hit rate @5 |" in render_markdown(report, CORPUS)
 
 
 def test_first_expected_rank() -> None:
@@ -172,21 +177,75 @@ def test_main_excludes_held_out_by_default(tmp_path: Path) -> None:
     assert main(["--search", "tests.stub_search:oracle", "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "Dev questions (40: 32 answerable, 8 unanswerable)" in text
-    assert "Not evaluated in this run" in text
+    assert "results-heldout.md" in text
+    assert "Held-out questions (" not in text
+    assert not (tmp_path / "results-heldout.md").exists()
 
 
-def test_main_can_include_held_out(tmp_path: Path) -> None:
-    out = tmp_path / "results.md"
+def test_held_out_goes_to_its_own_file_and_is_never_overwritten(tmp_path: Path) -> None:
+    out, held = tmp_path / "results.md", tmp_path / "results-heldout.md"
+    held.write_text("# Held-out results\n\n## earlier run\n\nkeep me\n", encoding="utf-8")
     args = ["--search", "tests.stub_search:oracle", "--include-held-out", "--out", str(out)]
-    assert main(args) == 0
+    assert main([*args, "--heldout-out", str(held)]) == 0
+    assert main(["--search", "tests.stub_search:oracle", "--out", str(out)]) == 0  # a plain run
+    assert "10 questions (8 answerable, 2 unanswerable)" in held.read_text(encoding="utf-8")
+    assert "Held-out questions (" not in out.read_text(encoding="utf-8")
+    assert main([*args, "--heldout-out", str(held)]) == 0  # a second held-out run
+    text = held.read_text(encoding="utf-8")
+    assert text.startswith("# Held-out results\n\n## ")
+    assert text.count("10 questions (8 answerable") == 2
+    assert "## earlier run\n\nkeep me" in text  # the first record survived both runs
+
+
+def test_answers_section_survives_a_retrieval_run(tmp_path: Path) -> None:
+    out = tmp_path / "results.md"
+    out.write_text(f"x\n{ANSWERS_START}\n## Answers\nnumbers\n{ANSWERS_END}\n", encoding="utf-8")
+    assert main(["--search", "tests.stub_search:oracle", "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
-    assert "Held-out questions (10: 8 answerable, 2 unanswerable)" in text
-    assert "Do not tune against these" in text
+    assert "## Answers\nnumbers" in text
+    assert extract_answers_section(text) == "## Answers\nnumbers"
+    assert extract_answers_section("nothing here") is None
+
+
+def test_location_hit_is_stricter_than_file_hit() -> None:
+    right = Hit("fastapi/tutorial/cors.md", "CORS (Cross-Origin Resource Sharing)")
+    other = Hit("fastapi/tutorial/cors.md", "CORS (Cross-Origin Resource Sharing) > Origin")
+    wrong = Hit("fastapi/tutorial/cors.md", "Something else")
+    exact = evaluate([question()], fixed(right), CORPUS)
+    assert (exact.hit_rate, exact.location_hit_rate) == (1.0, 1.0)
+    nested = evaluate([question()], fixed(other), CORPUS)
+    assert nested.location_hit_rate == 1.0  # a subsection of the expected section counts
+    elsewhere = evaluate([question()], fixed(wrong), CORPUS)
+    assert (elsewhere.hit_rate, elsewhere.location_hit_rate) == (1.0, 0.0)
+    assert elsewhere.location_missed == ["t1"]
+    assert "Location hit @5" in render_table(elsewhere)
+
+
+def test_location_matches_per_format() -> None:
+    md = "fastapi/a.md"
+    assert location_matches(md, "A > B", "A > B")
+    assert location_matches(md, "A > B > C", "A > B")
+    assert not location_matches(md, "A", "A > B")  # a parent is less specific than expected
+    assert not location_matches(md, "A > BC", "A > B")
+    assert not location_matches(md, "", "A")
+    assert location_matches("x.pdf", "page 2", "page 2")
+    assert not location_matches("x.pdf", "page 3", "page 2")
+    assert location_matches("x.docx", "Security > OpenAPI > ¶48", "Security > OpenAPI > ¶50")
+    assert not location_matches("x.docx", "Security > Other > ¶50", "Security > OpenAPI > ¶50")
+
+
+def test_multi_doc_location_needs_every_location() -> None:
+    both = ("fastapi/tutorial/cors.md", "fastapi/tutorial/testing.md")
+    q = question(expected_files=both, expected_location=("A", "B"), multi_doc=True)
+    one = evaluate([q], fixed(Hit(both[0], "A"), Hit(both[1], "X")), CORPUS)
+    assert (one.multi_doc_rate, one.multi_doc_location_rate, one.location_hit_rate) == (1, 0, 1)
+    two = evaluate([q], fixed(Hit(both[0], "A"), Hit(both[1], "B")), CORPUS)
+    assert two.multi_doc_location_rate == 1.0
 
 
 def test_render_markdown_lists_misses() -> None:
     report = evaluate(QUESTIONS[:3], nothing, CORPUS, label="nothing")
-    text = render_markdown(report, None, CORPUS)
+    text = render_markdown(report, CORPUS)
     assert "Search under test: **nothing**" in text
     assert "Missed" in text
 
@@ -238,9 +297,9 @@ def test_chunk_baseline_reads_stored_chunks_and_cites_locations(tmp_path: Path) 
 
 def test_render_markdown_includes_the_comparison_table() -> None:
     report = evaluate([], nothing, CORPUS)
-    text = render_markdown(report, None, CORPUS, "| a | b |")
+    text = render_markdown(report, CORPUS, "| a | b |")
     assert "Model and chunk-setting comparison" in text and "| a | b |" in text
-    assert "comparison" not in render_markdown(report, None, CORPUS).lower().split("## notes")[0]
+    assert "comparison" not in render_markdown(report, CORPUS).lower().split("## notes")[0]
 
 
 def test_semantic_adapter_and_compare_rendering(tmp_path: Path) -> None:

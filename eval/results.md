@@ -7,9 +7,11 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 
 | Metric | Value |
 |---|---|
-| Hit rate @5 | 0.938 (30/32) |
+| Hit rate @5 (correct file) | 0.938 (30/32) |
+| Location hit @5 (correct file and page/section) | 0.750 (24/32) |
 | MRR @10 | 0.876 (over 32 answerable) |
 | Multi-document, all files in top 5 | 0.875 (7/8) |
+| Multi-document, all locations in top 5 | 0.375 (3/8) |
 | Citation validity | 1.000 (200/200) |
 | Correct refusal rate | 0.000 (0/8) |
 | False refusal rate (answerable) | 0.000 (0/32) |
@@ -27,33 +29,13 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 
 Missed (no expected file in top 5): q09, q21
 
+Location missed (no hit at an expected page/section in top 5): q09, q19, q21, q25, q29, q30, q31, q32
+
 Answered but should refuse: q41, q42, q44, q45, q46, q48, q49, q50
 
-## Held-out questions (10: 8 answerable, 2 unanswerable)
+## Held-out questions
 
-Final check only. Do not tune against these.
-
-| Metric | Value |
-|---|---|
-| Hit rate @5 | 1.000 (8/8) |
-| MRR @10 | 0.854 (over 8 answerable) |
-| Multi-document, all files in top 5 | 0.500 (1/2) |
-| Citation validity | 1.000 (50/50) |
-| Correct refusal rate | 0.000 (0/2) |
-| False refusal rate (answerable) | 0.000 (0/8) |
-
-| Question type | Hit rate @5 |
-|---|---|
-| changes | 1.000 (3/3) |
-| howto | 1.000 (2/2) |
-| lookup | 1.000 (3/3) |
-
-| Question wording | Hit rate @5 |
-|---|---|
-| direct (source wording) | 1.000 (7/7) |
-| paraphrase (plain wording) | 1.000 (1/1) |
-
-Answered but should refuse: q43, q47
+Never scored by this file. They are a final check, must not be used for tuning, and their results live in `eval/results-heldout.md` (append-only; written only with `--include-held-out`).
 
 ## Model and chunk-setting comparison (dev questions only)
 
