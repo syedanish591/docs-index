@@ -16,7 +16,8 @@ test:
 	uv run pytest
 
 eval:
-	@echo "not implemented until milestone 1" >&2; exit 1
+	uv run python -m eval.verify_questions
+	uv run python -m eval.run
 
 docker:
 	@echo "not implemented until milestone 9" >&2; exit 1

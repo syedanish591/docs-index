@@ -17,6 +17,9 @@ dev = [
     "ruff>=0.8",
     "pyright>=1.1.390",
     "pre-commit>=4",
+    "reportlab>=5.1.3",
+    "python-docx>=1.2.0",
+    "pypdf>=7.3.1",
 ]
 
 [build-system]
@@ -30,6 +33,8 @@ packages = ["src/docs_index"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# Corpus pages are verbatim upstream copies; never reformat them.
+extend-exclude = ["corpus", "scripts/fixture_sources"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF"]
@@ -38,7 +43,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF"]
 "tests/**" = ["S101"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts", "eval"]
 strict = ["src"]
 pythonVersion = "3.12"
 venvPath = "."
@@ -46,6 +51,7 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--cov=src/docs_index --cov-report=term-missing --cov-fail-under=85"
 
 [tool.coverage.run]
