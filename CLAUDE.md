@@ -53,6 +53,19 @@ make docker    # build and run the image locally
 - Type hints everywhere; ruff and the type checker must pass.
 - Write an ADR in docs/adr/ for any decision a reviewer might question.
 
+## Progress tracking
+
+PROGRESS.md at the repo root is the project's memory between sessions.
+
+- At the start of every session, read PROGRESS.md before anything else and continue from
+  "Current status".
+- Update PROGRESS.md before every commit that finishes a step, and always before ending a session
+  or opening a PR: current status, the milestone table, a session log entry, and the eval numbers
+  if they changed.
+- If work stops midway, write exactly what is done and what is next under "Current status", so a
+  fresh session can resume without guessing.
+- Keep it under about 150 lines. Move old session entries to docs/progress-archive.md.
+
 ## Rules
 
 - Never commit secrets. API keys come from environment variables (.env locally, GitHub secrets in CI,
