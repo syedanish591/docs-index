@@ -51,6 +51,7 @@ make docker    # build and run the image locally
 - Run `make eval` after any change to parsing, chunking, embedding, ranking or prompts, and record
   the numbers in eval/results.md. Never tune against the 10 held-out questions.
 - Type hints everywhere; ruff and the type checker must pass.
+- Never pipe make check or tests through grep/tail/head when deciding whether to commit; check the exit code is 0.
 - Write an ADR in docs/adr/ for any decision a reviewer might question.
 
 ## Progress tracking

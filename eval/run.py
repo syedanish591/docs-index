@@ -8,7 +8,8 @@ Metrics (over the dev questions; held-out ones only with --include-held-out):
 * citation validity top-5 citations whose file exists and whose location resolves inside it
 * correct refusal   unanswerable questions where the system abstained or returned nothing
 
-    uv run python -m eval.run                          # baseline search, writes eval/results.md
+    uv run python -m eval.run                          # semantic search, writes eval/results.md
+    uv run python -m eval.run --bm25                   # the keyword baseline instead
     uv run python -m eval.run --search pkg.mod:func    # evaluate your own search function
 
 A search function has the signature ``(query: str, k: int) -> SearchResult``.
@@ -33,6 +34,7 @@ K_HIT = 5
 K_MRR = 10
 DEFAULT_OUT = ROOT / "eval" / "results.md"
 DEFAULT_DB = ROOT / ".docs-index" / "index.db"
+COMPARISON = ROOT / "eval" / "comparison.md"
 
 
 # Earlier runs, kept here because this file is regenerated on every run.
@@ -45,8 +47,10 @@ HISTORY = [
     "| 2cb95a2 (M1) | file-level BM25 | 0.781 (25/32) | 0.610 | 0.000 (0/200) |",
     "| fa9e184 (M2, PR #4) | chunk-level BM25, 2146 chunks | 0.844 (27/32) | 0.763 "
     "| 1.000 (200/200) |",
-    "| M2 code includes (this run) | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) "
+    "| M2 code includes | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) "
     "| 0.773 | 1.000 (200/200) |",
+    "| M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) "
+    "| 0.876 | 1.000 (200/200) |",
 ]
 
 
@@ -184,7 +188,9 @@ def render_table(report: Report) -> str:
     return "\n".join(lines)
 
 
-def render_markdown(dev: Report, held_out: Report | None, corpus: Path) -> str:
+def render_markdown(
+    dev: Report, held_out: Report | None, corpus: Path, comparison: str | None = None
+) -> str:
     documents = sum(1 for p in corpus.rglob("*") if p.suffix in {".md", ".pdf", ".docx"})
     parts = [
         "# Evaluation results",
@@ -217,6 +223,15 @@ def render_markdown(dev: Report, held_out: Report | None, corpus: Path) -> str:
             render_table(held_out),
             "",
         ]
+    if comparison:
+        parts += [
+            "## Model and chunk-setting comparison (dev questions only)",
+            "",
+            "Written by `python -m eval.compare`; every row is a fresh index and a cold embedding "
+            "cache. Reasoning and the chosen defaults: ADR 0005.",
+            "",
+            comparison,
+        ]
     parts += [
         "## Notes",
         "",
@@ -248,7 +263,8 @@ def load_search(spec: str) -> SearchFn:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute retrieval metrics.")
-    parser.add_argument("--search", help="package.module:function; default is the chunk baseline")
+    parser.add_argument("--search", help="package.module:function; default is semantic search")
+    parser.add_argument("--bm25", action="store_true", help="use the chunk-level BM25 baseline")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="index for the chunk baseline")
     parser.add_argument(
         "--file-baseline", action="store_true", help="use the milestone 1 file-level baseline"
@@ -265,10 +281,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         from eval.baseline import FileBM25
 
         search, label = FileBM25(args.corpus), "baseline: file-level BM25 (pure Python)"
-    else:
+    elif args.bm25:
         from eval.baseline import ChunkBM25
 
         search, label = ChunkBM25(args.db), "baseline: chunk-level BM25 over the stored chunks"
+    else:
+        from docs_index.embeddings import DEFAULT_MODEL
+        from eval.semantic import semantic_search
+
+        search, label = semantic_search(args.db), f"semantic search, {DEFAULT_MODEL}"
 
     questions = load_questions(args.questions)
     dev = evaluate([q for q in questions if not q.held_out], search, args.corpus, label)
@@ -277,7 +298,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.include_held_out
         else None
     )
-    text = render_markdown(dev, held, args.corpus)
+    text = render_markdown(
+        dev,
+        held,
+        args.corpus,
+        COMPARISON.read_text(encoding="utf-8") if COMPARISON.exists() else None,
+    )
     args.out.write_text(text, encoding="utf-8")
     print(render_table(dev))
     print(f"\nwrote {args.out}")

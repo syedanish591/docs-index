@@ -40,7 +40,7 @@ class ChunkConfig:
     ``min_chars``      a chunk shorter than this is merged into a neighbour of the same section.
     """
 
-    target_tokens: int = 500
+    target_tokens: int = 300
     max_tokens: int = 800
     overlap_tokens: int = 50
     min_chars: int = 200

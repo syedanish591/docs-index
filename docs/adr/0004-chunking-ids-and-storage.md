@@ -5,7 +5,7 @@ Status: accepted
 ## Decisions
 
 **Chunking.** Parsers emit ordered blocks (heading, paragraph, code, table, spreadsheet row). The
-chunker packs blocks greedily to about 500 tokens with about 50 tokens of overlap, where a token is
+chunker packs blocks greedily to about 300 tokens (500 until milestone 3, see ADR 0005) with about 50 tokens of overlap, where a token is
 estimated as 4 characters (no tokenizer dependency; the estimate is off for code and non-English
 text, which is acceptable at this resolution). A chunk never crosses a heading-path, PDF-page or
 sheet boundary, so each chunk has exactly one citation. Code blocks and tables that fit under 800

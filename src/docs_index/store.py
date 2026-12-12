@@ -2,7 +2,9 @@
 
 The schema version lives in ``PRAGMA user_version``. Each entry of ``MIGRATIONS`` upgrades the
 database by one version and runs inside a transaction together with the version bump. The FTS5
-keyword index and the vectors arrive in later milestones as further migrations.
+keyword index arrives in a later milestone as a further migration. Vectors live in a sqlite-vec
+``vec0`` table keyed by chunk id (migration 3); they are written and deleted together with the
+chunks they belong to, in the same transaction.
 """
 
 from __future__ import annotations
@@ -10,9 +12,14 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
+import sqlite_vec  # pyright: ignore[reportMissingTypeStubs]
+
 from docs_index.models import Chunk, Document, DocumentType, Location, Status
+
+VECTOR_DIM = 384
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -47,6 +54,14 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX chunks_document ON chunks(document_id);
     """,
     "ALTER TABLE documents ADD COLUMN inputs_sha256 TEXT NOT NULL DEFAULT '';",
+    # The dimension is fixed by the schema; a model with another size needs a new migration.
+    f"""
+    CREATE VIRTUAL TABLE chunk_vectors USING vec0(
+        chunk_id  TEXT PRIMARY KEY,
+        model     TEXT,
+        embedding FLOAT[{VECTOR_DIM}] distance_metric=cosine
+    );
+    """,
 )
 
 HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
@@ -54,6 +69,30 @@ HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
 
 class SchemaTooNew(Exception):
     """The database was written by a newer version of docs-index."""
+
+
+@dataclass(frozen=True, slots=True)
+class VectorRecord:
+    """One stored vector: which chunk it belongs to, which model made it, and the values."""
+
+    chunk_id: str
+    model: str
+    vector: Sequence[float]
+
+
+@dataclass(frozen=True, slots=True)
+class Filters:
+    """Restrict a search. ``path_prefix`` matches the start of the document path."""
+
+    path_prefix: str | None = None
+    document_types: frozenset[DocumentType] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Neighbour:
+    chunk: Chunk
+    citation: str  # as stored: heading path, page N, or heading path + paragraph
+    distance: float  # cosine distance: 0 is identical, 2 is opposite
 
 
 class Store:
@@ -66,6 +105,9 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(str(path), isolation_level=None)
         connection.row_factory = sqlite3.Row
+        connection.enable_load_extension(True)
+        sqlite_vec.load(connection)
+        connection.enable_load_extension(False)
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA busy_timeout = 5000")
@@ -103,16 +145,28 @@ class Store:
 
     # -- writes: each is one transaction ---------------------------------------------------
 
-    def save_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
-        """Replace a document and all its chunks atomically. Marks it ``ready``."""
+    def save_document(
+        self,
+        document: Document,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[VectorRecord] = (),
+    ) -> None:
+        """Replace a document, its chunks and their vectors atomically. Marks it ``ready``."""
         with self._transaction():
             document_id = self._upsert(document, Status.PENDING, None)
-            self._db.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
+            self._delete_chunks(document_id)
             self._db.executemany(
                 "INSERT INTO chunks (id, document_id, ordinal, text, citation, heading_path, page,"
                 " paragraph_start, paragraph_end, sheet, row_start, row_end, char_start, char_end,"
                 " text_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [_chunk_row(document_id, document.type, chunk) for chunk in chunks],
+            )
+            self._db.executemany(
+                "INSERT INTO chunk_vectors (chunk_id, model, embedding) VALUES (?,?,?)",
+                [
+                    (v.chunk_id, v.model, sqlite_vec.serialize_float32(list(v.vector)))
+                    for v in vectors
+                ],
             )
             self._db.execute(
                 "UPDATE documents SET status = ?, error = NULL WHERE id = ?",
@@ -123,11 +177,23 @@ class Store:
         """Record a failed document and drop its chunks, so stale text is never served."""
         with self._transaction():
             document_id = self._upsert(document, Status.FAILED, error)
-            self._db.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
+            self._delete_chunks(document_id)
 
     def delete_document(self, path: str) -> None:
         with self._transaction():
+            row = self._db.execute("SELECT id FROM documents WHERE path = ?", (path,)).fetchone()
+            if row is not None:
+                self._delete_chunks(int(row[0]))
             self._db.execute("DELETE FROM documents WHERE path = ?", (path,))
+
+    def _delete_chunks(self, document_id: int) -> None:
+        """Remove a document's vectors, then its chunks (vec0 has no foreign keys)."""
+        self._db.execute(
+            "DELETE FROM chunk_vectors WHERE chunk_id IN"
+            " (SELECT id FROM chunks WHERE document_id = ?)",
+            (document_id,),
+        )
+        self._db.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
 
     def _upsert(self, document: Document, status: Status, error: str | None) -> int:
         self._db.execute(
@@ -169,6 +235,49 @@ class Store:
             params = (path,)
         rows = self._db.execute(query + " ORDER BY d.path, c.ordinal", params).fetchall()
         return [_chunk(row) for row in rows]
+
+    def vector_models(self) -> dict[str, int]:
+        """Model name -> number of stored vectors."""
+        rows = self._db.execute("SELECT model, count(*) FROM chunk_vectors GROUP BY model")
+        return {str(model): int(count) for model, count in rows.fetchall()}
+
+    def nearest(
+        self, query: Sequence[float], model: str, k: int, filters: Filters | None = None
+    ) -> list[Neighbour]:
+        """The ``k`` chunks closest to ``query`` among vectors made by ``model``, best first.
+
+        Filters are applied before ranking, so a filtered search still returns up to ``k`` hits.
+        """
+        sql = (
+            "SELECT c.*, d.path AS document_path, v.distance FROM chunk_vectors v"
+            " JOIN chunks c ON c.id = v.chunk_id JOIN documents d ON d.id = c.document_id"
+            " WHERE v.embedding MATCH ? AND v.k = ? AND v.model = ?"
+        )
+        params: list[object] = [sqlite_vec.serialize_float32(list(query)), k, model]
+        if filters is not None:
+            candidates = "SELECT c2.id FROM chunks c2 JOIN documents d2 ON d2.id = c2.document_id"
+            conditions: list[str] = []
+            condition_params: list[object] = []
+            if filters.path_prefix:
+                conditions.append("substr(d2.path, 1, ?) = ?")
+                condition_params += [len(filters.path_prefix), filters.path_prefix]
+            if filters.document_types is not None:
+                marks = ",".join("?" * len(filters.document_types))
+                conditions.append(f"d2.type IN ({marks})")
+                condition_params += sorted(t.value for t in filters.document_types)
+            if conditions:
+                sql += f" AND v.chunk_id IN ({candidates} WHERE {' AND '.join(conditions)})"
+                params += condition_params
+        rows = self._db.execute(sql + " ORDER BY v.distance", params).fetchall()
+        return [
+            Neighbour(_chunk(row), str(row["citation"]), float(row["distance"])) for row in rows
+        ]
+
+    def database_bytes(self) -> int:
+        """Size of the main database file once the write-ahead log has been merged into it."""
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        page_count = int(self._db.execute("PRAGMA page_count").fetchone()[0])
+        return page_count * int(self._db.execute("PRAGMA page_size").fetchone()[0])
 
     def chunk_sizes(self) -> list[int]:
         rows = self._db.execute("SELECT length(text) FROM chunks ORDER BY id").fetchall()

@@ -15,10 +15,11 @@ from pathlib import Path
 from pathspec import GitIgnoreSpec
 
 from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig, chunk_blocks
-from docs_index.models import SUFFIXES, Document, DocumentType, Status, sha256_hex
+from docs_index.embeddings import Embedder, embedding_text
+from docs_index.models import SUFFIXES, Chunk, Document, DocumentType, Status, sha256_hex
 from docs_index.parsers import ParseError, parse
 from docs_index.parsers.includes import include_paths
-from docs_index.store import Store
+from docs_index.store import Store, VectorRecord
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 
@@ -97,9 +98,13 @@ class _Includes:
         except (OSError, UnicodeDecodeError):
             return None
 
-    def digest(self, config: ChunkConfig, data: bytes, kind: DocumentType) -> str:
-        """Hash of everything besides the file bytes that shapes its chunks."""
+    def digest(
+        self, config: ChunkConfig, data: bytes, kind: DocumentType, model: str | None = None
+    ) -> str:
+        """Hash of everything besides the file bytes that shapes its chunks and vectors."""
         parts = [config.fingerprint]
+        if model is not None:
+            parts.append(f"model:{model}")
         if kind is DocumentType.MARKDOWN:
             for path in include_paths(data):
                 text = self(path)
@@ -107,14 +112,21 @@ class _Includes:
         return sha256_hex("\n".join(parts))
 
 
-def index_folder(root: Path, store: Store, config: ChunkConfig = DEFAULT_CONFIG) -> IndexReport:
+def index_folder(
+    root: Path,
+    store: Store,
+    config: ChunkConfig = DEFAULT_CONFIG,
+    embedder: Embedder | None = None,
+) -> IndexReport:
+    """Bring the index in step with ``root``. With an ``embedder``, chunks also get vectors;
+    changing the model changes every document's inputs hash, so it triggers a full re-index."""
     report = IndexReport()
     root = root.resolve()
     files, report.skipped = discover(root)
     known = store.documents()
     includes = _Includes(root)
     for relative, path in files:
-        _index_file(relative, path, known.get(relative), store, report, config, includes)
+        _index_file(relative, path, known.get(relative), store, report, config, includes, embedder)
     for gone in sorted(set(known) - {relative for relative, _ in files}):
         store.delete_document(gone)
         report.removed += 1
@@ -129,6 +141,7 @@ def _index_file(
     report: IndexReport,
     config: ChunkConfig,
     includes: _Includes,
+    embedder: Embedder | None,
 ) -> None:
     kind = SUFFIXES[path.suffix.lower()]
     stat = path.stat()
@@ -141,7 +154,7 @@ def _index_file(
         _fail(store, report, document, str(error) or type(error).__name__)
         return
     digest = sha256_hex(data)
-    inputs = includes.digest(config, data, kind)
+    inputs = includes.digest(config, data, kind, embedder.name if embedder else None)
     document = Document(relative, digest, kind, len(data), stat.st_mtime_ns, inputs_sha256=inputs)
     if (
         existing
@@ -153,7 +166,8 @@ def _index_file(
         return
     try:
         chunks = chunk_blocks(relative, parse(kind, data, includes), config)
-        store.save_document(document, chunks)
+        vectors = _embed(chunks, embedder)
+        store.save_document(document, chunks, vectors)
     except ParseError as error:
         _fail(store, report, document, str(error))
     except Exception as error:  # a bug in one file's parse must not stop the whole run
@@ -163,6 +177,17 @@ def _index_file(
             report.updated += 1
         else:
             report.new += 1
+
+
+def _embed(chunks: list[Chunk], embedder: Embedder | None) -> list[VectorRecord]:
+    """Embed before the transaction opens: the model is slow and must not hold the write lock."""
+    if embedder is None or not chunks:
+        return []
+    vectors = embedder.embed_documents([embedding_text(chunk) for chunk in chunks])
+    return [
+        VectorRecord(chunk.id, embedder.name, vector)
+        for chunk, vector in zip(chunks, vectors, strict=True)
+    ]
 
 
 def _fail(store: Store, report: IndexReport, document: Document, message: str) -> None:
