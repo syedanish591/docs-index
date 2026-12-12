@@ -22,6 +22,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      # The slow test downloads the default embedding model (~70 MB); keep it between runs.
+      # Bump the key suffix if the default model changes.
+      - uses: actions/cache@v6
+        with:
+          path: .docs-index/models
+          key: fastembed-bge-small-en-v1.5-v1
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright

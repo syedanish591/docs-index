@@ -10,7 +10,16 @@ from pathlib import Path
 
 from docs_index import __version__
 from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig
+from docs_index.embeddings import (
+    DEFAULT_CACHE,
+    DEFAULT_MODEL,
+    DEFAULT_MODEL_DIR,
+    CachedEmbedder,
+    FastEmbedder,
+)
 from docs_index.indexer import IndexReport, index_folder
+from docs_index.models import DocumentType
+from docs_index.search import Filters, ModelMismatchError, SearchHit, search
 from docs_index.store import Store
 
 DEFAULT_DB = Path(".docs-index/index.db")
@@ -32,7 +41,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CONFIG.min_chars,
         help="merge chunks shorter than this into a neighbour of the same section",
     )
+    index.add_argument("--model", default=DEFAULT_MODEL, help=f"default: {DEFAULT_MODEL}")
+    index.add_argument(
+        "--no-embed", action="store_true", help="index text only, without vectors (no model needed)"
+    )
+    index.add_argument("--embedding-cache", type=Path, default=DEFAULT_CACHE)
+    find = commands.add_parser("search", help="semantic search over an index")
+    find.add_argument("query")
+    find.add_argument("-k", type=int, default=5, help="number of results (default 5)")
+    find.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"default: {DEFAULT_DB}")
+    find.add_argument("--model", default=DEFAULT_MODEL, help=f"default: {DEFAULT_MODEL}")
+    find.add_argument("--path-prefix", help="only documents whose path starts with this")
+    find.add_argument(
+        "--type",
+        action="append",
+        choices=[t.value for t in DocumentType],
+        help="only this document type (repeatable)",
+    )
+    find.add_argument("--full", action="store_true", help="print whole chunks, not a snippet")
     return parser
+
+
+def format_hits(hits: list[SearchHit], full: bool = False) -> str:
+    if not hits:
+        return "no results"
+    blocks: list[str] = []
+    for rank, hit in enumerate(hits, start=1):
+        body = hit.text if full else " ".join(hit.text.split())[:240]
+        place = f"{hit.file}  [{hit.location}]" if hit.location else hit.file
+        blocks.append(f"{rank}. {hit.score:.3f}  {place}\n   {body}")
+    return "\n".join(blocks)
 
 
 def format_report(report: IndexReport, sizes: list[int]) -> str:
@@ -55,6 +93,8 @@ def format_report(report: IndexReport, sizes: list[int]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "search":
+        return _search(args)
     if args.command != "index":
         parser.print_help()
         return 0
@@ -72,9 +112,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     store = Store.open(args.db)
+    embedder = (
+        None
+        if args.no_embed
+        else CachedEmbedder(FastEmbedder(args.model, DEFAULT_MODEL_DIR), args.embedding_cache)
+    )
     try:
-        report = index_folder(args.folder, store, config)
+        report = index_folder(args.folder, store, config, embedder)
         print(format_report(report, store.chunk_sizes()))
+        if embedder is not None:
+            print(f"embeddings: {embedder.misses} computed, {embedder.hits} from cache")
     finally:
         store.close()
+        if embedder is not None:
+            embedder.close()
+    return 0
+
+
+def _search(args: argparse.Namespace) -> int:
+    if not args.db.is_file():
+        print(
+            f"error: no index at {args.db}; run `docs-index index <folder>` first", file=sys.stderr
+        )
+        return 2
+    filters = Filters(
+        args.path_prefix, frozenset(DocumentType(t) for t in args.type) if args.type else None
+    )
+    store = Store.open(args.db)
+    try:
+        hits = search(
+            store, FastEmbedder(args.model, DEFAULT_MODEL_DIR), args.query, args.k, filters
+        )
+    except (ValueError, ModelMismatchError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    finally:
+        store.close()
+    print(format_hits(hits, args.full))
     return 0
