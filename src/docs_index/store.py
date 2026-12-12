@@ -46,6 +46,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX chunks_document ON chunks(document_id);
     """,
+    "ALTER TABLE documents ADD COLUMN inputs_sha256 TEXT NOT NULL DEFAULT '';",
 )
 
 HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
@@ -130,11 +131,13 @@ class Store:
 
     def _upsert(self, document: Document, status: Status, error: str | None) -> int:
         self._db.execute(
-            "INSERT INTO documents (path, sha256, type, size, mtime_ns, status, error)"
-            " VALUES (?,?,?,?,?,?,?)"
+            "INSERT INTO documents"
+            " (path, sha256, type, size, mtime_ns, status, error, inputs_sha256)"
+            " VALUES (?,?,?,?,?,?,?,?)"
             " ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256, type=excluded.type,"
             " size=excluded.size, mtime_ns=excluded.mtime_ns, status=excluded.status,"
-            " error=excluded.error",
+            " error=excluded.error,"
+            " inputs_sha256=excluded.inputs_sha256",
             (
                 document.path,
                 document.sha256,
@@ -143,6 +146,7 @@ class Store:
                 document.mtime_ns,
                 status.value,
                 error,
+                document.inputs_sha256,
             ),
         )
         row = self._db.execute("SELECT id FROM documents WHERE path = ?", (document.path,))
@@ -201,6 +205,7 @@ def _document(row: sqlite3.Row) -> Document:
         mtime_ns=row["mtime_ns"],
         status=Status(row["status"]),
         error=row["error"],
+        inputs_sha256=row["inputs_sha256"],
     )
 
 

@@ -5,9 +5,7 @@ from __future__ import annotations
 import itertools
 
 from docs_index.chunker import (
-    MAX_CHARS,
-    OVERLAP_CHARS,
-    TARGET_CHARS,
+    DEFAULT_CONFIG,
     chunk_blocks,
     estimate_tokens,
 )
@@ -16,6 +14,10 @@ from docs_index.parsers import parse
 from docs_index.parsers.base import Block, BlockKind
 from docs_index.parsers.markdown import parse_markdown
 from tests import builders
+
+TARGET_CHARS = DEFAULT_CONFIG.target_chars
+MAX_CHARS = DEFAULT_CONFIG.max_chars
+OVERLAP_CHARS = DEFAULT_CONFIG.overlap_chars
 
 
 def paragraph(n: int, size: int = 300, path: tuple[str, ...] = ("A",)) -> Block:

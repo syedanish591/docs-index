@@ -26,12 +26,24 @@ are included as `corpus/fastapi/release-notes.md`.
 - Translations (only `docs/en` is used), images, CSS and JavaScript.
 - Pages that are include-only snippets or generated at build time: `_llm-test.md`,
   `agent-banner.md`, `translation-banner.md`, `fastapi-people.md` (template-generated).
-- The code samples that many pages pull in with `{* ../../docs_src/... *}` directives live in
-  `docs_src/`, which is not copied. Those pages therefore contain the directive instead of the
-  code. Evaluation questions do not depend on those samples.
+- Everything under `docs_src/` that no page references (see the next section for what is kept).
 - The `reference/` pages are thin stubs whose content is generated from docstrings by mkdocstrings
   (`::: fastapi.FastAPI`). They are kept because they are real source pages, but no evaluation
   question relies on them.
+
+### Included code samples (`corpus/includes/`)
+
+Many pages pull in code with `{* ../../docs_src/... *}` (and a few legacy `{!> ... !}`)
+directives. The 305 files those directives name, and only those, are copied unmodified from the
+same pinned commit (`a11076c7e22a1d756f3641e7e4a8d8b4b886b229`, tag 0.168.0) into
+`corpus/includes/`, keeping the path after the leading `../`:
+
+- `corpus/includes/docs_src/<topic>/<name>.py|.js|.html|.css` (304 files, MIT, same licence as above)
+- `corpus/includes/fastapi/openapi/docs.py` (1 file, quoted by one page with a line range)
+
+`scripts/fetch_includes.py` regenerates the folder from the directives in `corpus/fastapi/`
+(total 1.2 MB). The indexer does not index these files as documents; the Markdown parser inlines
+the referenced lines into the page that includes them (ADR 0003).
 
 ### Converted pages (binary fixtures)
 

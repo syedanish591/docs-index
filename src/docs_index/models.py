@@ -53,6 +53,7 @@ class Document:
     mtime_ns: int
     status: Status = Status.PENDING
     error: str | None = None
+    inputs_sha256: str = ""  # hash of the non-file inputs: chunking settings and included code
 
 
 @dataclass(frozen=True, slots=True)

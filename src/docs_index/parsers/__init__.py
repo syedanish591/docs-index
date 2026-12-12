@@ -5,6 +5,7 @@ from __future__ import annotations
 from docs_index.models import DocumentType
 from docs_index.parsers.base import Block, BlockKind, ParseError, Parser
 from docs_index.parsers.docx import parse_docx
+from docs_index.parsers.includes import IncludeResolver
 from docs_index.parsers.markdown import parse_markdown
 from docs_index.parsers.pdf import parse_pdf
 from docs_index.parsers.text import parse_text
@@ -19,7 +20,10 @@ PARSERS: dict[DocumentType, Parser] = {
 }
 
 
-def parse(kind: DocumentType, data: bytes) -> list[Block]:
+def parse(kind: DocumentType, data: bytes, includes: IncludeResolver | None = None) -> list[Block]:
+    """Parse one file. ``includes`` only matters for Markdown (code-include directives)."""
+    if kind is DocumentType.MARKDOWN:
+        return parse_markdown(data, includes)
     return PARSERS[kind](data)
 
 

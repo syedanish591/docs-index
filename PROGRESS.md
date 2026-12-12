@@ -7,14 +7,11 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 2 (parsing + storage) is implemented on branch `m2-parse-store`; PR "Milestone 2:
-  parsing and storage" is open, CI must be green, not merged. Milestones 0 and 1 are merged.
-- **Done when (from the owner):** indexing the corpus twice gives identical chunk ids and zero new
-  work the second time; every file type has fixture tests (empty file, PDF page with no text,
-  password-protected PDF, malformed DOCX); `make check` passes. All met locally.
-- **Next concrete step:** after the owner merges M2, branch `m3-search` from `main`: add the FTS5
-  keyword index and sqlite-vec vectors as migrations 2 and 3, embed with fastembed (store the model
-  name with every vector), implement search and a location-level eval metric.
+- **Milestone:** 2 (parsing + storage) is merged ([PR #4](https://github.com/syedanish591/docs-index/pull/4)).
+  Follow-up branch `m2-code-includes` (code includes inlined, configurable chunking) is in review.
+- **Next concrete step:** branch `m3-search` from `main`: add the FTS5 keyword index and sqlite-vec
+  vectors as migrations 3 and 4, embed with fastembed (store the model name with every vector),
+  implement search, add a location-level eval metric, and run the chunk-size ablation (open item).
 - **Blockers:** none.
 
 ## Milestones
@@ -23,7 +20,7 @@ Last updated: 2026-12-13
 |---|---|---|---|---|
 | 0 | Setup + CI | done | [#1](https://github.com/syedanish591/docs-index/pull/1) | 2026-12-13 |
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
-| 2 | Parsing + storage | PR open | M2 PR (see session log) | 2026-12-13 |
+| 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
 | 3 | Search | not started | | |
 | 4 | Answers (LLM providers) | not started | | |
 | 5 | MCP server | not started | | |
@@ -38,18 +35,29 @@ Last updated: 2026-12-13
 Still a keyword baseline: BM25 over the stored chunks (heading path + text), no embeddings, no
 abstention. The real retriever arrives in M3.
 
-- Date: 2026-12-13. Branch `m2-parse-store`. Command: `make eval` (runs `make index` first).
+- Date: 2026-12-13. Branch `m2-code-includes`. Command: `make eval` (runs `make index` first).
 - Scope: dev questions only (40: 32 answerable, 8 unanswerable). The 10 held-out questions have
   never been scored and must not be used for tuning.
 
 | Search | Hit rate @5 | MRR @10 | Multi-doc | Citation validity |
 |---|---|---|---|---|
 | M1: file-level BM25 | 0.781 (25/32) | 0.610 | 0.250 | 0.000 (0/200) |
-| M2: chunk-level BM25 | 0.844 (27/32) | 0.763 | 0.750 | 1.000 (200/200) |
+| M2 (PR #4): chunk-level, 2146 chunks | 0.844 (27/32) | 0.763 | 0.750 | 1.000 (200/200) |
+| M2 follow-up: code inlined, small chunks merged, 2187 chunks | 0.844 (27/32) | 0.773 | 0.625 | 1.000 (200/200) |
 
-Chunk hits are not de-duplicated by file, so the top 5 can hold several chunks of one page. Direct
-wording hit rate is 0.952, paraphrase 0.636 (unchanged). Correct refusal is still 0 (no abstention).
-The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` are ignored by default).
+Inlining code alone (2215 chunks, `--min-chunk-chars 0`) gives MRR 0.773 and multi-doc 0.750, so the
+merge step accounts for the multi-doc drop (6/8 to 5/8, one question). Chunk hits are not
+de-duplicated by file. Paraphrase hit rate is unchanged at 0.636; correct refusal is 0 (no
+abstention yet).
+
+| Chunk stats (characters) | PR #4 | Now |
+|---|---|---|
+| Chunks | 2146 | 2187 |
+| Min / median / p95 / max | 27 / 463 / 1974 / 2944 | 27 / 573 / 2029 / 3399 |
+| Under 100 chars | 53 | 34 |
+| Under 200 chars | not measured | 384 |
+
+Indexed: 155 files (`SOURCES.md`, `LICENSE*`, hidden files and `includes/` are ignored).
 
 ## Decisions log
 
@@ -65,6 +73,8 @@ The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` a
 - Citation validity is strict (file exists and location resolves); false refusal is reported beside correct refusal: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - Held-out questions are excluded unless `--include-held-out` is passed: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - `paraphrase` flag; word overlap with source must be at most 0.8 for any question and 0.35 for paraphrase ones: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
+- Code includes are inlined from `corpus/includes/` (305 files at the pinned commit, `scripts/fetch_includes.py`); a page's `inputs_sha256` covers its includes and the chunk settings: ADR 0003, `corpus/SOURCES.md`
+- Chunk target/minimum configurable (`ChunkConfig`, `--chunk-tokens`, `--min-chunk-chars`); small chunks merge into a neighbour in the same section: ADR 0004
 - Markdown dialect handling (front matter, admonitions, tabs, code includes, mkdocstrings, HTML): [ADR 0003](docs/adr/0003-markdown-dialect.md)
 - Chunking (about 500 tokens, overlap, whole code blocks), ordinal-independent chunk ids, schema and one transaction per document: [ADR 0004](docs/adr/0004-chunking-ids-and-storage.md)
 - `.docsindexignore` (gitignore syntax, via `pathspec`) plus defaults `SOURCES.md`, `LICENSE*`, hidden files, so corpus metadata is never indexed: [PR #4](https://github.com/syedanish591/docs-index/pull/4)
@@ -74,10 +84,12 @@ The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` a
 ## Open issues and known limitations
 
 - `make serve`, `app`, `docker` are stubs that exit 1. There is no retriever yet (M3).
-- Pages whose example code comes from `{* docs_src/... *}` includes have no code in their chunks
-  (the files are not in the corpus): ADR 0003.
-- Chunk size is estimated as 4 characters per token; 53 of 2146 chunks are under 100 characters
-  (short sections). Revisit when real embeddings exist (ADR 0004).
+- **Chunk-size ablation in milestone 3.** Target (500 tokens), minimum (200 chars) and overlap (50
+  tokens) are untested defaults; vary `--chunk-tokens` / `--min-chunk-chars` against the dev set
+  once real retrieval exists. 384 chunks stay under 200 chars because single-chunk sections cannot
+  merge across headings.
+- Included code samples repeat near-identical variants on some pages (ADR 0003).
+- Chunk size is estimated as 4 characters per token (ADR 0004); revisit with real embeddings.
 - Failed files are retried on every run; XLSX cached formula values are empty if never computed.
 - Eval hit rate is file-level only. Add a location-level metric in M3 using `expected_location`.
 - Word overlap is a rough guide to question independence, checked only against the quoted text.
@@ -89,6 +101,11 @@ The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` a
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-13: milestone 2 follow-up (m2-code-includes)
+- Merged PR #4 after adding `.docsindexignore` and default ignores (`SOURCES.md`, `LICENSE*`, hidden files).
+- Fetched the 305 included code files, inlined them (with `ln[...]` ranges), made chunk sizes configurable and merged small chunks; schema migration 2 adds `inputs_sha256`.
+- Eval: MRR 0.763 to 0.773, hit rate unchanged, multi-doc 0.750 to 0.625.
 
 ### 2026-12-13: milestone 2, parsing and storage
 - Added models, five parsers (bytes in, blocks out), chunker, SQLite store with migrations, indexer and `docs-index index`; wired `make index`; `make eval` now indexes first.

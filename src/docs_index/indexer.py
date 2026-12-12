@@ -14,9 +14,10 @@ from pathlib import Path
 
 from pathspec import GitIgnoreSpec
 
-from docs_index.chunker import chunk_blocks
-from docs_index.models import SUFFIXES, Document, Status, sha256_hex
+from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig, chunk_blocks
+from docs_index.models import SUFFIXES, Document, DocumentType, Status, sha256_hex
 from docs_index.parsers import ParseError, parse
+from docs_index.parsers.includes import include_paths
 from docs_index.store import Store
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
@@ -34,7 +35,9 @@ class IndexReport:
 
 
 IGNORE_FILE = ".docsindexignore"
-DEFAULT_IGNORE = ("SOURCES.md", "LICENSE*", ".*")  # corpus metadata and hidden files
+INCLUDES_DIR = "includes"  # code files that Markdown pages pull in; see ADR 0003
+MAX_INCLUDE_BYTES = 1024 * 1024
+DEFAULT_IGNORE = ("SOURCES.md", "LICENSE*", ".*", f"/{INCLUDES_DIR}/")  # metadata, hidden, code
 
 
 def load_ignore(root: Path) -> GitIgnoreSpec:
@@ -73,12 +76,45 @@ def discover(root: Path) -> tuple[list[tuple[str, Path]], int]:
     return found, skipped
 
 
-def index_folder(root: Path, store: Store) -> IndexReport:
+class _Includes:
+    """Reads include files from ``<folder>/includes/`` and remembers their hashes."""
+
+    def __init__(self, root: Path) -> None:
+        self._base = (root / INCLUDES_DIR).resolve()
+        self._cache: dict[str, str | None] = {}
+
+    def __call__(self, path: str) -> str | None:
+        if path not in self._cache:
+            self._cache[path] = self._read(path)
+        return self._cache[path]
+
+    def _read(self, path: str) -> str | None:
+        target = (self._base / path).resolve()
+        try:
+            if not target.is_relative_to(self._base) or target.stat().st_size > MAX_INCLUDE_BYTES:
+                return None
+            return target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def digest(self, config: ChunkConfig, data: bytes, kind: DocumentType) -> str:
+        """Hash of everything besides the file bytes that shapes its chunks."""
+        parts = [config.fingerprint]
+        if kind is DocumentType.MARKDOWN:
+            for path in include_paths(data):
+                text = self(path)
+                parts.append(f"{path}\0{sha256_hex(text) if text is not None else 'missing'}")
+        return sha256_hex("\n".join(parts))
+
+
+def index_folder(root: Path, store: Store, config: ChunkConfig = DEFAULT_CONFIG) -> IndexReport:
     report = IndexReport()
+    root = root.resolve()
     files, report.skipped = discover(root)
     known = store.documents()
+    includes = _Includes(root)
     for relative, path in files:
-        _index_file(relative, path, known.get(relative), store, report)
+        _index_file(relative, path, known.get(relative), store, report, config, includes)
     for gone in sorted(set(known) - {relative for relative, _ in files}):
         store.delete_document(gone)
         report.removed += 1
@@ -86,7 +122,13 @@ def index_folder(root: Path, store: Store) -> IndexReport:
 
 
 def _index_file(
-    relative: str, path: Path, existing: Document | None, store: Store, report: IndexReport
+    relative: str,
+    path: Path,
+    existing: Document | None,
+    store: Store,
+    report: IndexReport,
+    config: ChunkConfig,
+    includes: _Includes,
 ) -> None:
     kind = SUFFIXES[path.suffix.lower()]
     stat = path.stat()
@@ -99,12 +141,18 @@ def _index_file(
         _fail(store, report, document, str(error) or type(error).__name__)
         return
     digest = sha256_hex(data)
-    document = Document(relative, digest, kind, len(data), stat.st_mtime_ns)
-    if existing and existing.sha256 == digest and existing.status is Status.READY:
+    inputs = includes.digest(config, data, kind)
+    document = Document(relative, digest, kind, len(data), stat.st_mtime_ns, inputs_sha256=inputs)
+    if (
+        existing
+        and existing.sha256 == digest
+        and existing.inputs_sha256 == inputs
+        and existing.status is Status.READY
+    ):
         report.unchanged += 1
         return
     try:
-        chunks = chunk_blocks(relative, parse(kind, data))
+        chunks = chunk_blocks(relative, parse(kind, data, includes), config)
         store.save_document(document, chunks)
     except ParseError as error:
         _fail(store, report, document, str(error))

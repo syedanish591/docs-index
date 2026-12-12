@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from docs_index import __version__
+from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig
 from docs_index.indexer import IndexReport, index_folder
 from docs_index.store import Store
 
@@ -22,6 +23,15 @@ def build_parser() -> argparse.ArgumentParser:
     index = commands.add_parser("index", help="index a folder of documents into a SQLite file")
     index.add_argument("folder", type=Path)
     index.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"default: {DEFAULT_DB}")
+    index.add_argument(
+        "--chunk-tokens", type=int, default=DEFAULT_CONFIG.target_tokens, help="target chunk size"
+    )
+    index.add_argument(
+        "--min-chunk-chars",
+        type=int,
+        default=DEFAULT_CONFIG.min_chars,
+        help="merge chunks shorter than this into a neighbour of the same section",
+    )
     return parser
 
 
@@ -51,9 +61,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.folder.is_dir():
         print(f"error: {args.folder} is not a folder", file=sys.stderr)
         return 2
+    try:
+        config = ChunkConfig(
+            target_tokens=args.chunk_tokens,
+            max_tokens=max(DEFAULT_CONFIG.max_tokens, args.chunk_tokens),
+            overlap_tokens=DEFAULT_CONFIG.overlap_tokens,
+            min_chars=args.min_chunk_chars,
+        )
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     store = Store.open(args.db)
     try:
-        report = index_folder(args.folder, store)
+        report = index_folder(args.folder, store, config)
         print(format_report(report, store.chunk_sizes()))
     finally:
         store.close()
