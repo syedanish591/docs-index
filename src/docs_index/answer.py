@@ -156,16 +156,20 @@ def citation_link(file: str, location: str) -> str:
 
 
 def validate_citations(ids: Sequence[str], shown: Sequence[SearchHit]) -> tuple[Citation, ...]:
-    """Map ids to citations. Ids the model was not shown are dropped; repeats are merged."""
+    """Map ids to citations. Ids the model was not shown are dropped.
+
+    Repeated ids, and different chunks of one section (same file and location), merge into one
+    citation: a reader gets one source line per place, not one per chunk.
+    """
     by_id = {hit.chunk_id: hit for hit in shown}
     citations: list[Citation] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for raw in ids:
         chunk_id = raw.strip().strip("[]<>\"' ")
         hit = by_id.get(chunk_id)
-        if hit is None or chunk_id in seen:
+        if hit is None or (hit.file, hit.location) in seen:
             continue
-        seen.add(chunk_id)
+        seen.add((hit.file, hit.location))
         citations.append(
             Citation(chunk_id, hit.file, hit.location, citation_link(hit.file, hit.location))
         )

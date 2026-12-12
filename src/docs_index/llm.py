@@ -320,7 +320,7 @@ def build_chain(
         if name not in table:
             raise ValueError(f"unknown LLM provider {name!r}; expected one of {sorted(table)}")
         url, model, key, timeout, interval = table[name]
-        if name != "ollama" and key is None:
+        if name != "ollama" and (key is None or not key.get_secret_value().strip()):
             log.info("%s skipped: no API key configured", name)
             continue
         providers.append(

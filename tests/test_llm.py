@@ -260,6 +260,11 @@ def test_build_chain_skips_providers_without_keys() -> None:
     assert [p.name for p in build_chain(settings(llm_providers=["ollama"])).providers] == ["ollama"]
 
 
+def test_a_blank_key_counts_as_no_key() -> None:
+    chain = build_chain(settings(gemini_api_key="", groq_api_key="  "))
+    assert [p.name for p in chain.providers] == ["ollama"]
+
+
 def test_build_chain_rejects_an_unknown_provider() -> None:
     with pytest.raises(ValueError, match="unknown LLM provider 'openai'"):
         build_chain(settings(llm_providers=["openai"]))

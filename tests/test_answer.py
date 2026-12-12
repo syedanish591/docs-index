@@ -126,6 +126,13 @@ def test_validate_citations_drops_unknown_ids_and_repeats() -> None:
     assert validate_citations(["nope"], shown) == ()
 
 
+def test_chunks_of_one_section_make_one_citation() -> None:
+    shown = [hit("a1", "a.md", location="A > B"), hit("a2", "a.md", location="A > B"),
+             hit("a3", "a.md", location="A > C")]  # fmt: skip
+    got = validate_citations(["a2", "a1", "a3"], shown)
+    assert [(c.chunk_id, c.location) for c in got] == [("a2", "A > B"), ("a3", "A > C")]
+
+
 def test_a_normal_answer_has_checked_citations(index: tuple[Store, FakeEmbedder]) -> None:
     store, embedder = index
     top = cors_chunk(index)
