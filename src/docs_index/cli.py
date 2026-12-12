@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import statistics
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from docs_index import __version__
+from docs_index.answer import Answer, answer_question
 from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig
 from docs_index.embeddings import (
     DEFAULT_CACHE,
@@ -18,8 +20,11 @@ from docs_index.embeddings import (
     FastEmbedder,
 )
 from docs_index.indexer import IndexReport, index_folder
+from docs_index.llm import DEFAULT_CACHE as LLM_CACHE
+from docs_index.llm import AllProvidersFailed, ResponseCache, build_chain
 from docs_index.models import DocumentType
 from docs_index.search import Filters, ModelMismatchError, SearchHit, search
+from docs_index.settings import Settings
 from docs_index.store import Store
 
 DEFAULT_DB = Path(".docs-index/index.db")
@@ -59,7 +64,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="only this document type (repeatable)",
     )
     find.add_argument("--full", action="store_true", help="print whole chunks, not a snippet")
+    ask = commands.add_parser("ask", help="answer a question from the index, with citations")
+    ask.add_argument("question")
+    ask.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"default: {DEFAULT_DB}")
+    ask.add_argument(
+        "--model", default=DEFAULT_MODEL, help=f"embedding model, default {DEFAULT_MODEL}"
+    )
+    ask.add_argument(
+        "--threshold",
+        type=float,
+        help="refuse when the best chunk scores below this (default: REFUSAL_THRESHOLD setting)",
+    )
+    ask.add_argument("--cache", action="store_true", help=f"cache LLM replies in {LLM_CACHE}")
+    ask.add_argument("-v", "--verbose", action="store_true", help="log which provider answered")
     return parser
+
+
+def format_answer(answer: Answer) -> str:
+    lines = [answer.text]
+    if answer.citations:
+        lines += ["", "Sources:"]
+        for number, citation in enumerate(answer.citations, start=1):
+            place = f"  [{citation.location}]" if citation.location else ""
+            lines.append(f"  [{number}] {citation.file}{place}  ->  {citation.link}")
+    return "\n".join(lines)
 
 
 def format_hits(hits: list[SearchHit], full: bool = False) -> str:
@@ -95,6 +123,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "search":
         return _search(args)
+    if args.command == "ask":
+        return _ask(args)
     if args.command != "index":
         parser.print_help()
         return 0
@@ -149,4 +179,47 @@ def _search(args: argparse.Namespace) -> int:
     finally:
         store.close()
     print(format_hits(hits, args.full))
+    return 0
+
+
+def _ask(args: argparse.Namespace) -> int:
+    if not args.db.is_file():
+        print(
+            f"error: no index at {args.db}; run `docs-index index <folder>` first", file=sys.stderr
+        )
+        return 2
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+    settings = Settings()
+    threshold = settings.refusal_threshold if args.threshold is None else args.threshold
+    cache = ResponseCache(LLM_CACHE) if args.cache else None
+    store = Store.open(args.db)
+    try:
+        answer = answer_question(
+            args.question,
+            store,
+            FastEmbedder(args.model, DEFAULT_MODEL_DIR),
+            build_chain(settings, cache),
+            threshold=threshold,
+        )
+    except (ValueError, ModelMismatchError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    except AllProvidersFailed as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 3
+    finally:
+        store.close()
+        if cache is not None:
+            cache.close()
+    print(format_answer(answer))
+    source = f"{answer.provider} ({answer.model})" if answer.provider else "no LLM call"
+    note = f"reason: {answer.reason}, " if answer.reason else ""
+    print(
+        f"\n[{note}best retrieval score {answer.top_score:.3f}; answered by {source}"
+        f"{', cached' if answer.cached else ''}]",
+        file=sys.stderr,
+    )
     return 0
