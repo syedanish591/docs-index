@@ -23,7 +23,7 @@ Last updated: 2026-12-13
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
 | 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
-| 4 | Answers (LLM providers) | in review | PR "Milestone 4: answers with citations" | 2026-12-13 |
+| 4 | Answers (LLM providers) | in review | [#7](https://github.com/syedanish591/docs-index/pull/7) (open, not merged) | 2026-12-13 |
 | 5 | MCP server | not started | | |
 | 6 | Folder sync | not started | | |
 | 7 | Hybrid search + rerank | not started | | |
@@ -76,8 +76,8 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - pypdf, python-docx, openpyxl and pathspec are runtime dependencies; `types-openpyxl` is dev-only
 - One OpenAI-compatible httpx client for Gemini, Groq and Ollama; models, URLs, timeouts and threshold are pydantic-settings; fallback Gemini -> Groq -> Ollama; cache by prompt hash + model: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md)
 - Citations are validated against the chunks the model was shown; none valid means "Not found in the documents."; refusal = score floor 0.66 (dev-tuned) + model found=false: ADR 0006
-- Real-LLM eval runs locally and in the nightly/manual `Answer evaluation` workflow, never on PRs: [PR "Milestone 4"](https://github.com/syedanish591/docs-index/pulls)
-- Held-out results go to `eval/results-heldout.md` (append-only), location-level metric added: PR "Milestone 4"
+- Real-LLM eval runs locally and in the nightly/manual `Answer evaluation` workflow, never on PRs: [PR #7](https://github.com/syedanish591/docs-index/pull/7)
+- Held-out results go to `eval/results-heldout.md` (append-only), location-level metric added: [PR #7](https://github.com/syedanish591/docs-index/pull/7)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
