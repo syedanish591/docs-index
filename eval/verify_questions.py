@@ -11,6 +11,7 @@ question lists terms that must appear nowhere in the corpus.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -29,6 +30,32 @@ EXPECTED_UNANSWERABLE = 10
 EXPECTED_MULTI_DOC = 10
 EXPECTED_HELD_OUT = 10
 MIN_BINARY_TARGETED = 3
+MIN_PARAPHRASE = 10
+
+# Wording checks. "Overlap" is the share of a question's content words that also occur in the
+# quoted source text or its heading path. It is a rough guide, not a proof of independence, but it
+# stops questions that are the document's own sentence with a question mark on the end.
+ECHO_MAX_OVERLAP = 0.8  # no question may copy its source this closely
+PARAPHRASE_MAX_OVERLAP = 0.35  # a question flagged as paraphrase must stay below this
+_WORD = re.compile(r"[a-z0-9_]+")
+_STOPWORD_TEXT = (
+    "the and for with that this from what which when how does did can you your are was were not "
+    "has have had will would should could into onto about any all but its our out use used using "
+    "way get got let one two who why where there then than them they their my me we us an of to "
+    "in on is it as at be by or if do so no up fastapi"
+)
+_STOPWORDS = frozenset(_STOPWORD_TEXT.split())
+
+
+def content_words(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if len(w) > 2 and w not in _STOPWORDS}
+
+
+def source_overlap(q: Question) -> float:
+    """Share of the question's content words that also appear in its quotes or headings."""
+    source = content_words(" ".join([*q.quotes, *q.expected_location]))
+    words = content_words(q.question)
+    return len(words & source) / len(words) if words else 0.0
 
 
 def corpus_files(corpus: Path) -> list[Path]:
@@ -66,6 +93,9 @@ def verify_structure(questions: Sequence[Question], corpus: Path) -> list[str]:
         problems.append(
             f"need at least {MIN_BINARY_TARGETED} PDF/DOCX questions, found {len(binary)}"
         )
+    paraphrased = sum(q.paraphrase for q in questions)
+    if paraphrased < MIN_PARAPHRASE:
+        problems.append(f"need at least {MIN_PARAPHRASE} paraphrase questions, found {paraphrased}")
     types = Counter(q.type for q in questions)
     for kind in ("lookup", "howto", "changes"):
         if types[kind] == 0:
@@ -98,6 +128,8 @@ def _check_question_shape(q: Question, corpus: Path) -> list[str]:
             problems.append("unanswerable question must have no files, locations or facts")
         if not q.absent_terms:
             problems.append("unanswerable question needs 'ABSENT: term; term' in comment")
+        if q.paraphrase:
+            problems.append("only answerable questions can be flagged as paraphrase")
     return problems
 
 
@@ -141,6 +173,14 @@ def _check_answerable(q: Question, corpus: Path) -> list[str]:
     for fact in q.key_facts:
         if normalise(fact).lower() not in text:
             problems.append(f"key fact not found verbatim in expected files: {fact!r}")
+    overlap = source_overlap(q)
+    if overlap > ECHO_MAX_OVERLAP:
+        problems.append(f"question copies its source wording (word overlap {overlap:.2f})")
+    if q.paraphrase and overlap > PARAPHRASE_MAX_OVERLAP:
+        problems.append(
+            f"flagged paraphrase but word overlap with source is {overlap:.2f} "
+            f"(limit {PARAPHRASE_MAX_OVERLAP})"
+        )
     return problems
 
 
@@ -148,7 +188,8 @@ def suggest(questions: Sequence[Question], corpus: Path) -> None:
     for q in questions:
         if not q.answerable:
             continue
-        print(q.id)
+        style = ", paraphrase" if q.paraphrase else ""
+        print(f"{q.id} (word overlap {source_overlap(q):.2f}{style})")
         for name in q.expected_files:
             for quote in q.quotes:
                 where = locate(corpus / name, quote)

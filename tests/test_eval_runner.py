@@ -36,6 +36,7 @@ def question(**overrides: object) -> Question:
         "answerable": True,
         "multi_doc": False,
         "held_out": False,
+        "paraphrase": False,
         "comment": "x",
     }
     base.update(overrides)
@@ -82,6 +83,25 @@ def test_rank_drives_hit_rate_and_mrr() -> None:
     assert at_rank_7.hit_rate == 0.0  # outside the top 5
     assert at_rank_7.mrr == pytest.approx(1 / 7)  # but inside the top 10
     assert at_rank_7.missed == ["t1"]
+
+
+def test_hit_rate_is_split_by_question_wording() -> None:
+    target = Hit(file="fastapi/tutorial/cors.md", location="CORS (Cross-Origin Resource Sharing)")
+    wrong = Hit(file="fastapi/index.md")
+
+    def search(query: str, k: int) -> SearchResult:
+        return SearchResult(hits=[wrong if query == "plain words" else target])
+
+    questions = [
+        question(id="a", question="plain words", paraphrase=True),
+        question(id="b", question="source words", paraphrase=False),
+    ]
+    report = evaluate(questions, search, CORPUS)
+    assert report.by_style == {
+        "direct (source wording)": (1, 1),
+        "paraphrase (plain wording)": (0, 1),
+    }
+    assert "| Question wording | Hit rate @5 |" in render_markdown(report, None, CORPUS)
 
 
 def test_first_expected_rank() -> None:

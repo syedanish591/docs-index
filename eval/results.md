@@ -7,20 +7,25 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 
 | Metric | Value |
 |---|---|
-| Hit rate @5 | 0.906 (29/32) |
-| MRR @10 | 0.792 (over 32 answerable) |
-| Multi-document, all files in top 5 | 0.375 (3/8) |
+| Hit rate @5 | 0.781 (25/32) |
+| MRR @10 | 0.610 (over 32 answerable) |
+| Multi-document, all files in top 5 | 0.250 (2/8) |
 | Citation validity | 0.000 (0/200) |
 | Correct refusal rate | 0.000 (0/8) |
 | False refusal rate (answerable) | 0.000 (0/32) |
 
 | Question type | Hit rate @5 |
 |---|---|
-| changes | 0.727 (8/11) |
-| howto | 1.000 (13/13) |
-| lookup | 1.000 (8/8) |
+| changes | 0.545 (6/11) |
+| howto | 0.857 (12/14) |
+| lookup | 1.000 (7/7) |
 
-Missed (no expected file in top 5): q23, q26, q39
+| Question wording | Hit rate @5 |
+|---|---|
+| direct (source wording) | 0.857 (18/21) |
+| paraphrase (plain wording) | 0.636 (7/11) |
+
+Missed (no expected file in top 5): q03, q22, q23, q25, q26, q30, q36
 
 Answered but should refuse: q41, q42, q44, q45, q46, q48, q49, q50
 

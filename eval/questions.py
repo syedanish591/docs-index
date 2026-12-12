@@ -22,6 +22,7 @@ class Question:
     answerable: bool
     multi_doc: bool
     held_out: bool
+    paraphrase: bool  # plain user wording that shares few words with the source text
     comment: str  # answerable: verbatim supporting quotes joined by " || "; else "ABSENT: terms"
 
     @property
@@ -67,6 +68,7 @@ def parse_question(raw: dict[str, object]) -> Question:
         answerable=flag("answerable"),
         multi_doc=flag("multi_doc"),
         held_out=flag("held_out"),
+        paraphrase=flag("paraphrase"),
         comment=text("comment"),
     )
 

@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 from eval.questions import Question, load_questions, parse_question
 from eval.verify_questions import (
+    ECHO_MAX_OVERLAP,
+    PARAPHRASE_MAX_OVERLAP,
     main,
+    source_overlap,
     verify_evidence,
     verify_structure,
 )
@@ -38,6 +41,53 @@ def test_question_mix() -> None:
     assert sum(q.held_out for q in QUESTIONS) == 10
     binary = [q for q in QUESTIONS if any(f.endswith((".pdf", ".docx")) for f in q.expected_files)]
     assert len(binary) >= 3
+
+
+def test_paraphrase_questions_use_plain_wording() -> None:
+    paraphrased = [q for q in QUESTIONS if q.paraphrase]
+    assert len(paraphrased) >= 10
+    assert all(q.answerable for q in paraphrased)
+    assert all(source_overlap(q) <= PARAPHRASE_MAX_OVERLAP for q in paraphrased)
+    assert any(q.held_out for q in paraphrased)  # the held-out set tests plain wording too
+    assert any(q.multi_doc for q in paraphrased)
+    assert any(f.endswith((".pdf", ".docx")) for q in paraphrased for f in q.expected_files)
+
+
+def test_no_question_copies_its_source() -> None:
+    answerable = [q for q in QUESTIONS if q.answerable]
+    assert max(source_overlap(q) for q in answerable) <= ECHO_MAX_OVERLAP
+
+
+def test_echoing_question_is_caught() -> None:
+    echo = replace(
+        by_id("q03"),
+        question="max_age sets a maximum time in seconds for browsers to cache CORS responses?",
+        comment="`max_age` - Sets a maximum time in seconds for browsers to cache CORS responses. "
+        "Defaults to `600`.",
+        key_facts=("Defaults to `600`",),
+        expected_location=("CORS (Cross-Origin Resource Sharing) > Use `CORSMiddleware`",),
+        paraphrase=False,
+    )
+    assert any("copies its source wording" in p for p in verify_evidence([echo], CORPUS))
+
+
+def test_false_paraphrase_flag_is_caught() -> None:
+    fake = replace(by_id("q10"), paraphrase=True)
+    assert any("flagged paraphrase" in p for p in verify_evidence([fake], CORPUS))
+
+
+def test_unanswerable_cannot_be_paraphrase_and_count_is_enforced() -> None:
+    odd = replace(by_id("q41"), paraphrase=True)
+    assert any("only answerable" in p for p in verify_structure([odd], CORPUS))
+    unflagged = [replace(q, paraphrase=False) for q in QUESTIONS]
+    assert any("paraphrase questions" in p for p in verify_structure(unflagged, CORPUS))
+
+
+def test_no_question_asks_about_rate_limiting() -> None:
+    # q41 once asked about rate limiting, but the release notes do mention "rate limits" (for CI
+    # and the GitHub API), so it was not a clean unanswerable question.
+    for q in QUESTIONS:
+        assert "rate limit" not in q.question.lower()
 
 
 def test_every_corpus_document_type_is_targeted() -> None:
@@ -100,6 +150,8 @@ def test_parse_question_validates_fields() -> None:
     assert parse_question(raw).id == "q01"
     with pytest.raises(KeyError):
         parse_question({k: v for k, v in raw.items() if k != "comment"})
+    with pytest.raises(KeyError):
+        parse_question({k: v for k, v in raw.items() if k != "paraphrase"})
     with pytest.raises(ValueError, match="must be a boolean"):
         parse_question({**raw, "held_out": "yes"})
     with pytest.raises(ValueError, match="list of strings"):

@@ -49,6 +49,7 @@ class Report:
     correct_refusals: int = 0
     false_refusals: int = 0
     by_type: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
+    by_style: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
     missed: list[str] = field(default_factory=lambda: [])
     wrongly_answered: list[str] = field(default_factory=lambda: [])
 
@@ -100,6 +101,7 @@ def evaluate(
 ) -> Report:
     report = Report(label=label)
     by_type: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # type -> [hits, total]
+    by_style: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for question in questions:
         report.questions += 1
         result = search(question.question, K_MRR)
@@ -118,10 +120,13 @@ def evaluate(
         report.false_refusals += refused
         rank_5 = first_expected_rank(result, question.expected_files, K_HIT)
         rank_10 = first_expected_rank(result, question.expected_files, K_MRR)
+        style = "paraphrase (plain wording)" if question.paraphrase else "direct (source wording)"
         by_type[question.type][1] += 1
+        by_style[style][1] += 1
         if rank_5 is not None:
             report.hits += 1
             by_type[question.type][0] += 1
+            by_style[style][0] += 1
         else:
             report.missed.append(question.id)
         if rank_10 is not None:
@@ -131,6 +136,7 @@ def evaluate(
             top = {hit.file for hit in result.hits[:K_HIT]}
             report.multi_doc_complete += set(question.expected_files) <= top
     report.by_type = {kind: (counts[0], counts[1]) for kind, counts in sorted(by_type.items())}
+    report.by_style = {kind: (counts[0], counts[1]) for kind, counts in sorted(by_style.items())}
     return report
 
 
@@ -151,6 +157,10 @@ def render_table(report: Report) -> str:
     lines += [f"| {name} | {value} |" for name, value in rows]
     lines += ["", "| Question type | Hit rate @5 |", "|---|---|"]
     lines += [f"| {kind} | {_pct(hits, total)} |" for kind, (hits, total) in report.by_type.items()]
+    lines += ["", "| Question wording | Hit rate @5 |", "|---|---|"]
+    lines += [
+        f"| {kind} | {_pct(hits, total)} |" for kind, (hits, total) in report.by_style.items()
+    ]
     if report.missed:
         lines += ["", f"Missed (no expected file in top {K_HIT}): {', '.join(report.missed)}"]
     if report.wrongly_answered:
