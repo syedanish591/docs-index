@@ -10,7 +10,7 @@ estimated as 4 characters (no tokenizer dependency; the estimate is off for code
 text, which is acceptable at this resolution). A chunk never crosses a heading-path, PDF-page or
 sheet boundary, so each chunk has exactly one citation. Code blocks and tables that fit under 800
 tokens are never split and never start an overlap; larger ones are cut at line ends and are not
-re-fenced. Chunks holding only headings are dropped (the heading survives in the path). XLSX header
+re-fenced. A chunk shorter than `min_chars` (default 200) is merged into the previous, else the next, chunk of the same section when the result stays under the maximum; sections never merge across headings, pages or sheets. Target, maximum, overlap and minimum are a `ChunkConfig` (CLI: `--chunk-tokens`, `--min-chunk-chars`); defaults are unchanged apart from the new minimum. Chunks holding only headings are dropped (the heading survives in the path). XLSX header
 rows are repeated at the top of each chunk of that sheet.
 
 **Locations.** PDF `page N`; DOCX and Markdown heading path plus paragraph index (DOCX counts all
@@ -32,7 +32,7 @@ single-transaction write goes straight to `ready`, so a crash can never leave a 
 document. A failed file keeps its row (`failed` plus the error) and loses its old chunks, so stale
 text is never served for a file that no longer parses.
 
-**Change detection.** The SHA-256 of the file bytes decides. Size and mtime are stored but not
+**Change detection.** The SHA-256 of the file bytes decides, together with `inputs_sha256` (schema migration 2): a hash of the chunking settings and, for Markdown, the text of every include file the page names. Size and mtime are stored but not
 trusted: an unchanged document costs one read and zero database writes. Failed files are retried on
 every run. Files that disappear are removed (reported as `removed`).
 

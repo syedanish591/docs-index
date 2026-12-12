@@ -2,7 +2,8 @@
 
 Short version: front matter is dropped; ``/// type | title`` admonition markers are removed and
 the type or title is kept as a lead-in; ``//// tab`` markers are removed; ``{* file *}`` and
-``{!> file !}`` code includes are dropped (the referenced file is not part of the corpus);
+``{!> file !}`` code includes are replaced by the referenced code (honouring ``ln[...]``) when an
+include resolver supplies it, and dropped otherwise;
 ``::: dotted.name`` mkdocstrings lines keep the dotted name; layout HTML tags are stripped and
 their text kept; fenced code and tables become single blocks.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 import re
 
 from docs_index.parsers.base import Block, BlockKind
+from docs_index.parsers.includes import IncludeResolver, parse_directive, select_lines
 from docs_index.parsers.text import decode
 
 _FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})")
@@ -42,7 +44,7 @@ def _clean_heading(raw: str) -> str:
     return " ".join(_ANCHOR.sub("", raw).split())
 
 
-def parse_markdown(data: bytes) -> list[Block]:
+def parse_markdown(data: bytes, includes: IncludeResolver | None = None) -> list[Block]:
     lines = _strip_front_matter(decode(data).split("\n"))
     blocks: list[Block] = []
     stack: list[tuple[int, str]] = []
@@ -113,6 +115,11 @@ def parse_markdown(data: bytes) -> list[Block]:
             continue
         if _INCLUDE.match(line):
             flush_paragraph()
+            include = parse_directive(line)
+            source = includes(include.path) if include and includes else None
+            if include and source and source.strip():
+                code = select_lines(source, include.ranges)
+                add(BlockKind.CODE, f"```{include.language}\n{code}\n```")
             continue
         directive = _MKDOCSTRINGS.match(line)
         if directive:
