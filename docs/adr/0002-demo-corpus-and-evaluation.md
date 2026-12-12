@@ -37,6 +37,16 @@ from the whole corpus, and the check enforces it. It already paid off: one quest
 unanswerable was answerable, and another named a term that only appeared in passing. The check
 runs in the test suite and in `make eval`.
 
+**Questions must not echo the docs.** A question that repeats the page's own sentence tests
+string matching, not retrieval. Twelve answerable questions are flagged `paraphrase`: they are
+written the way a user would ask, with little vocabulary shared with the source (for example, "My
+React app on another domain can't call my API - how do I allow it?" for the CORS page). The
+verifier measures word overlap between each question and its quoted source plus heading path.
+It rejects any question above 0.8, and any `paraphrase` question above 0.35. Overlap is a rough
+guide, not a proof, and it is only checked against the quoted text, but it removed the worst
+cases (two questions sat at 1.0 before the review). `eval/results.md` reports hit rate for
+paraphrase and direct questions separately, so a retriever that only matches keywords shows up.
+
 **Locations are typed strings.** Markdown cites the heading path, PDF cites `page N`, DOCX cites the
 heading path plus `¶N`, matching the DOCX rule in CLAUDE.md.
 
