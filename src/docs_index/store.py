@@ -274,6 +274,8 @@ class Store:
         ]
 
     def database_bytes(self) -> int:
+        """Size of the main database file once the write-ahead log has been merged into it."""
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         page_count = int(self._db.execute("PRAGMA page_count").fetchone()[0])
         return page_count * int(self._db.execute("PRAGMA page_size").fetchone()[0])
 

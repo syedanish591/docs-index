@@ -234,3 +234,32 @@ def test_chunk_baseline_reads_stored_chunks_and_cites_locations(tmp_path: Path) 
     txt = next(h for h in hits if h.file == "notes.txt")
     assert not citation_is_valid(folder, txt.file, txt.location)  # eval does not read .txt
     assert search("zzzz", 5).abstained
+
+
+def test_render_markdown_includes_the_comparison_table() -> None:
+    report = evaluate([], nothing, CORPUS)
+    text = render_markdown(report, None, CORPUS, "| a | b |")
+    assert "Model and chunk-setting comparison" in text and "| a | b |" in text
+    assert "comparison" not in render_markdown(report, None, CORPUS).lower().split("## notes")[0]
+
+
+def test_semantic_adapter_and_compare_rendering(tmp_path: Path) -> None:
+    from eval.compare import Row, render
+    from eval.semantic import semantic_search
+
+    from docs_index.indexer import index_folder
+    from docs_index.store import Store
+    from tests.fake_embedder import FakeEmbedder
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("# Alpha\n\nrotate the signing keys\n", encoding="utf-8")
+    embedder = FakeEmbedder()
+    store = Store.open(tmp_path / "i.db")
+    index_folder(folder, store, embedder=embedder)
+    assert store.database_bytes() > 0
+    store.close()
+    result = semantic_search(tmp_path / "i.db", embedder)("signing keys", 3)
+    assert [(h.file, h.location) for h in result.hits] == [("a.md", "Alpha")]
+    row = Row("x", "org/model", 500, 200, 10, 1.0, 2.0, 3.0, 4.0, *([0.5] * 10))
+    assert "| x | model | 500 / 200 | 10 |" in render([row])

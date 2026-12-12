@@ -229,14 +229,15 @@ def test_migration_from_version_one_keeps_data(tmp_path: Path) -> None:
 def test_small_tail_chunk_is_merged_into_previous_in_same_section() -> None:
     from docs_index.parsers.base import Block
 
-    big = "word " * 400  # 2000 chars: adding anything exceeds the target
+    big = "word " * 200  # 1000 chars: adding anything exceeds the 250-token target below
+    config = ChunkConfig(target_tokens=250, max_tokens=800, min_chars=200)
     blocks = [
         Block(BlockKind.PARAGRAPH, big.strip(), ("A",), paragraph=1),
         Block(BlockKind.PARAGRAPH, "tiny tail", ("A",), paragraph=2),
     ]
-    merged = chunk_blocks("a.md", blocks)
+    merged = chunk_blocks("a.md", blocks, config)
     assert len(merged) == 1 and merged[0].text.endswith("tiny tail")
-    unmerged = chunk_blocks("a.md", blocks, ChunkConfig(min_chars=0))
+    unmerged = chunk_blocks("a.md", blocks, ChunkConfig(250, 800, 50, 0))
     assert len(unmerged) == 2
 
 
