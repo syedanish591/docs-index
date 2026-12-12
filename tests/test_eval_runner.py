@@ -18,6 +18,7 @@ from eval.run import (
     render_markdown,
 )
 from eval.run_types import Hit, SearchFn, SearchResult
+
 from tests.stub_search import nothing, oracle
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -205,3 +206,31 @@ def test_baseline_ranks_and_abstains(tmp_path: Path) -> None:
 
 def test_top_k_constant_matches_spec() -> None:
     assert K_HIT == 5
+
+
+def test_chunk_baseline_reads_stored_chunks_and_cites_locations(tmp_path: Path) -> None:
+    from eval.baseline import ChunkBM25
+
+    from docs_index.indexer import index_folder
+    from docs_index.store import Store
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text(
+        "# Alpha\n\n## Wombats\n\nWombats produce cube shaped droppings.\n"
+    )
+    (folder / "b.md").write_text("# Beta\n\nCompletely unrelated text about ships.\n")
+    (folder / "notes.txt").write_text("wombats in plain text")
+    db = tmp_path / "i.db"
+    store = Store.open(db)
+    index_folder(folder, store)
+    store.close()
+
+    search = ChunkBM25(db)
+    hits = search("cube shaped wombats", 5).hits
+    assert hits[0].file == "a.md" and hits[0].location == "Alpha > Wombats"
+    assert citation_is_valid(folder, hits[0].file, hits[0].location)
+    assert any(h.file == "notes.txt" for h in hits)
+    txt = next(h for h in hits if h.file == "notes.txt")
+    assert not citation_is_valid(folder, txt.file, txt.location)  # eval does not read .txt
+    assert search("zzzz", 5).abstained
