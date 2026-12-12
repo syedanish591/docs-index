@@ -43,6 +43,9 @@ HISTORY = [
     "| Commit | Search | Hit rate @5 | MRR @10 | Citation validity |",
     "|---|---|---|---|---|",
     "| 2cb95a2 (M1) | file-level BM25 | 0.781 (25/32) | 0.610 | 0.000 (0/200) |",
+    "| fa9e184 (M2, PR #4) | chunk-level BM25, 2146 chunks | 0.844 (27/32) | 0.763 | 1.000 (200/200) |",
+    "| M2 code includes (this run) | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) "
+    "| 0.773 | 1.000 (200/200) |",
 ]
 
 

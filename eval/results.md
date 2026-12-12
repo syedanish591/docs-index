@@ -8,8 +8,8 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 | Metric | Value |
 |---|---|
 | Hit rate @5 | 0.844 (27/32) |
-| MRR @10 | 0.763 (over 32 answerable) |
-| Multi-document, all files in top 5 | 0.750 (6/8) |
+| MRR @10 | 0.773 (over 32 answerable) |
+| Multi-document, all files in top 5 | 0.625 (5/8) |
 | Citation validity | 1.000 (200/200) |
 | Correct refusal rate | 0.000 (0/8) |
 | False refusal rate (answerable) | 0.000 (0/32) |
@@ -44,3 +44,5 @@ Not evaluated in this run. They are reserved for a final check and must never be
 | Commit | Search | Hit rate @5 | MRR @10 | Citation validity |
 |---|---|---|---|---|
 | 2cb95a2 (M1) | file-level BM25 | 0.781 (25/32) | 0.610 | 0.000 (0/200) |
+| fa9e184 (M2, PR #4) | chunk-level BM25, 2146 chunks | 0.844 (27/32) | 0.763 | 1.000 (200/200) |
+| M2 code includes (this run) | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) | 0.773 | 1.000 (200/200) |
