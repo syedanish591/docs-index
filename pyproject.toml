@@ -43,7 +43,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF"]
 "tests/**" = ["S101"]
 
 [tool.pyright]
-include = ["src", "tests", "scripts"]
+include = ["src", "tests", "scripts", "eval"]
 strict = ["src"]
 pythonVersion = "3.12"
 venvPath = "."
@@ -51,6 +51,7 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--cov=src/docs_index --cov-report=term-missing --cov-fail-under=85"
 
 [tool.coverage.run]
