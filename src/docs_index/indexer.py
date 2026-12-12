@@ -7,6 +7,7 @@ A file that fails is recorded as ``failed`` with the reason and the run carries 
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,10 +40,8 @@ DEFAULT_IGNORE = ("SOURCES.md", "LICENSE*", ".*")  # corpus metadata and hidden 
 def load_ignore(root: Path) -> GitIgnoreSpec:
     """Default patterns plus the folder's ``.docsindexignore`` (gitignore syntax, if present)."""
     patterns = list(DEFAULT_IGNORE)
-    try:
+    with contextlib.suppress(OSError, UnicodeDecodeError):
         patterns += (root / IGNORE_FILE).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        pass
     return GitIgnoreSpec.from_lines(patterns)
 
 
