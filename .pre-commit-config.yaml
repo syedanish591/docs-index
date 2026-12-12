@@ -1,3 +1,5 @@
+# Corpus pages and their fixture sources are verbatim upstream copies: never rewrite them.
+exclude: ^(corpus|scripts/fixture_sources)/
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
