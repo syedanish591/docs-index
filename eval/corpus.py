@@ -111,10 +111,10 @@ def locate(path: Path, quote: str) -> str | None:
 
 def location_exists(path: Path, location: str) -> bool:
     """True if ``location`` points at something that exists in the document."""
-    if not path.is_file():
+    suffix = path.suffix.lower()
+    if not path.is_file() or suffix not in {".md", ".pdf", ".docx"}:
         return False
     units = load_units(path)
-    suffix = path.suffix.lower()
     if suffix == ".pdf":
         match = _PAGE.match(location)
         return match is not None and 1 <= int(match.group(1)) <= len(units)

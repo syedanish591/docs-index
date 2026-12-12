@@ -32,6 +32,18 @@ from eval.verify_questions import DEFAULT_CORPUS, DEFAULT_QUESTIONS, ROOT
 K_HIT = 5
 K_MRR = 10
 DEFAULT_OUT = ROOT / "eval" / "results.md"
+DEFAULT_DB = ROOT / ".docs-index" / "index.db"
+
+
+# Earlier runs, kept here because this file is regenerated on every run.
+HISTORY = [
+    "",
+    "### Earlier runs (dev questions)",
+    "",
+    "| Commit | Search | Hit rate @5 | MRR @10 | Citation validity |",
+    "|---|---|---|---|---|",
+    "| 2cb95a2 (M1) | file-level BM25 | 0.781 (25/32) | 0.610 | 0.000 (0/200) |",
+]
 
 
 @dataclass
@@ -207,8 +219,13 @@ def render_markdown(dev: Report, held_out: Report | None, corpus: Path) -> str:
         "- Citation validity is strict: a citation needs a file that exists and a location "
         "(heading path, page or paragraph) that resolves inside it. A search that cites files "
         "only scores 0.",
-        "- The baseline is a file-level BM25 keyword search with no chunking, no embeddings and "
-        "no abstention threshold. It shows the floor the real retriever has to beat.",
+        "- The baseline is a BM25 keyword search with no embeddings and no abstention threshold. "
+        "It shows the floor the real retriever has to beat. Since milestone 2 it ranks the stored "
+        "chunks (heading path + text) and cites file + location; before that it ranked whole "
+        "files and cited no location.",
+        "- Chunk hits are not de-duplicated by file: several chunks of one file can fill the "
+        "top 5, which makes hit rate @5 and multi-document stricter than at file level.",
+        *HISTORY,
         "",
     ]
     return "\n".join(parts)
@@ -227,7 +244,11 @@ def load_search(spec: str) -> SearchFn:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute retrieval metrics.")
-    parser.add_argument("--search", help="package.module:function; default is the BM25 baseline")
+    parser.add_argument("--search", help="package.module:function; default is the chunk baseline")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="index for the chunk baseline")
+    parser.add_argument(
+        "--file-baseline", action="store_true", help="use the milestone 1 file-level baseline"
+    )
     parser.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -236,10 +257,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.search:
         search, label = load_search(args.search), args.search
-    else:
+    elif args.file_baseline:
         from eval.baseline import FileBM25
 
         search, label = FileBM25(args.corpus), "baseline: file-level BM25 (pure Python)"
+    else:
+        from eval.baseline import ChunkBM25
+
+        search, label = ChunkBM25(args.db), "baseline: chunk-level BM25 over the stored chunks"
 
     questions = load_questions(args.questions)
     dev = evaluate([q for q in questions if not q.held_out], search, args.corpus, label)

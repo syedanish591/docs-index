@@ -1,14 +1,18 @@
-"""A deliberately naive file-level BM25 search, used as the baseline in eval/results.md.
+"""Naive BM25 keyword baselines, used in eval/results.md. They are not part of the product.
 
-It reads whole files (no chunking, no embeddings) and cites files only, never locations. It exists
-so `make eval` produces real numbers before the project's own search is built, and to show how
-much the real retriever improves on a keyword baseline. It is not part of the product.
+* ``FileBM25``: whole files, no chunking, cites files only (the milestone 1 baseline).
+* ``ChunkBM25``: the chunks stored by ``docs-index index`` (milestone 2), cites file + location.
+  It reads the SQLite file with plain SQL, so it does not depend on the code that built it, and
+  it indexes each chunk's heading path together with its text.
+
+Both exist to show how much the real retriever improves on a keyword search.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import sqlite3
 from collections import Counter
 from pathlib import Path
 
@@ -25,14 +29,12 @@ def tokenise(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
-class FileBM25:
-    def __init__(self, corpus: Path) -> None:
-        self._names: list[str] = []
-        self._counts: list[Counter[str]] = []
-        for path in corpus_files(corpus):
-            tokens = tokenise(full_text(path))
-            self._names.append(path.relative_to(corpus).as_posix())
-            self._counts.append(Counter(tokens))
+class _BM25:
+    """BM25 over a list of (file, location, text) entries."""
+
+    def __init__(self, entries: list[tuple[str, str, str]]) -> None:
+        self._entries = [(file, location) for file, location, _ in entries]
+        self._counts = [Counter(tokenise(text)) for _, _, text in entries]
         self._lengths = [sum(c.values()) for c in self._counts]
         self._average = sum(self._lengths) / max(len(self._lengths), 1)
         document_frequency: Counter[str] = Counter()
@@ -48,8 +50,10 @@ class FileBM25:
         terms = set(tokenise(query)) & self._idf.keys()
         if not terms:
             return SearchResult(hits=[], abstained=True)
-        scored: list[tuple[float, str]] = []
-        for name, counts, length in zip(self._names, self._counts, self._lengths, strict=True):
+        scored: list[tuple[float, str, str]] = []
+        for (file, location), counts, length in zip(
+            self._entries, self._counts, self._lengths, strict=True
+        ):
             score = 0.0
             for term in terms:
                 frequency = counts.get(term, 0)
@@ -61,6 +65,35 @@ class FileBM25:
                     )
                     score += self._idf[term] * norm
             if score > 0:
-                scored.append((score, name))
-        scored.sort(key=lambda item: (-item[0], item[1]))
-        return SearchResult(hits=[Hit(file=name, score=score) for score, name in scored[:k]])
+                scored.append((score, file, location))
+        scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+        return SearchResult(
+            hits=[
+                Hit(file=file, location=location, score=score)
+                for score, file, location in scored[:k]
+            ]
+        )
+
+
+class FileBM25(_BM25):
+    def __init__(self, corpus: Path) -> None:
+        super().__init__(
+            [
+                (path.relative_to(corpus).as_posix(), "", full_text(path))
+                for path in corpus_files(corpus)
+            ]
+        )
+
+
+class ChunkBM25(_BM25):
+    def __init__(self, db: Path) -> None:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = connection.execute(
+                "SELECT d.path, c.citation, replace(c.heading_path, char(31), ' ') || ' ' || c.text"
+                " FROM chunks c JOIN documents d ON d.id = c.document_id"
+                " WHERE d.status = 'ready' ORDER BY d.path, c.ordinal"
+            ).fetchall()
+        finally:
+            connection.close()
+        super().__init__([(str(path), str(citation), str(text)) for path, citation, text in rows])

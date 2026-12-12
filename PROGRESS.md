@@ -7,16 +7,14 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 2 (parsing + storage) is next; nothing for it is written yet. Milestones 0 and 1 are merged.
-- **Branch:** `chore-progress-log` (this file and the CLAUDE.md section) until it is merged, then `main`.
-- **Next concrete step:** branch `m2-parsing-storage` from `main`. Start with parsers and tests for
-  Markdown, PDF (pypdf), DOCX (python-docx) and plain text, each producing units that carry the
-  location format in `eval/corpus.py` (heading path, `page N`, heading path + `¶N`). Then the SQLite
-  schema (documents, chunks, FTS5, sqlite-vec), one transaction per document, embedding model name
-  stored with every vector.
-- **Before starting M2:** the "done when" check for milestone 2 is in the owner's Build plan, which
-  is not in the repo. Ask for it. `pypdf` and `python-docx` are dev dependencies today and must
-  become runtime dependencies; `openpyxl` and `sqlite-vec` are new (all small, under the 50 MB limit).
+- **Milestone:** 2 (parsing + storage) is implemented on branch `m2-parse-store`; PR "Milestone 2:
+  parsing and storage" is open, CI must be green, not merged. Milestones 0 and 1 are merged.
+- **Done when (from the owner):** indexing the corpus twice gives identical chunk ids and zero new
+  work the second time; every file type has fixture tests (empty file, PDF page with no text,
+  password-protected PDF, malformed DOCX); `make check` passes. All met locally.
+- **Next concrete step:** after the owner merges M2, branch `m3-search` from `main`: add the FTS5
+  keyword index and sqlite-vec vectors as migrations 2 and 3, embed with fastembed (store the model
+  name with every vector), implement search and a location-level eval metric.
 - **Blockers:** none.
 
 ## Milestones
@@ -25,7 +23,7 @@ Last updated: 2026-12-13
 |---|---|---|---|---|
 | 0 | Setup + CI | done | [#1](https://github.com/syedanish591/docs-index/pull/1) | 2026-12-13 |
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
-| 2 | Parsing + storage | not started | | |
+| 2 | Parsing + storage | PR open | M2 PR (see session log) | 2026-12-13 |
 | 3 | Search | not started | | |
 | 4 | Answers (LLM providers) | not started | | |
 | 5 | MCP server | not started | | |
@@ -37,23 +35,21 @@ Last updated: 2026-12-13
 
 ## Latest evaluation
 
-Baseline only: file-level BM25 in `eval/baseline.py`, no chunking, no embeddings, cites files not
-locations. The real retriever does not exist yet.
+Still a keyword baseline: BM25 over the stored chunks (heading path + text), no embeddings, no
+abstention. The real retriever arrives in M3.
 
-- Date: 2026-12-13. Commit: `2cb95a2` (merge of PR #2). Command: `make eval`.
+- Date: 2026-12-13. Branch `m2-parse-store`. Command: `make eval` (runs `make index` first).
 - Scope: dev questions only (40: 32 answerable, 8 unanswerable). The 10 held-out questions have
   never been scored and must not be used for tuning.
 
-| Slice (answerable dev questions) | n | Hit rate @5 | MRR @10 |
-|---|---|---|---|
-| Overall | 32 | 0.781 | 0.610 |
-| Direct (source wording) | 21 | 0.857 | 0.735 |
-| Paraphrase (plain wording) | 11 | 0.636 | 0.371 |
+| Search | Hit rate @5 | MRR @10 | Multi-doc | Citation validity |
+|---|---|---|---|---|
+| M1: file-level BM25 | 0.781 (25/32) | 0.610 | 0.250 | 0.000 (0/200) |
+| M2: chunk-level BM25 | 0.844 (27/32) | 0.763 | 0.750 | 1.000 (200/200) |
 
-Other baseline metrics: multi-document (all files in top 5) 0.250, citation validity 0.000,
-correct refusal 0.000, false refusal 0.000. The last three are expected for a baseline that never
-cites a location and never refuses. Direct and paraphrase MRR are not in `eval/results.md`; they
-were computed from the same run.
+Chunk hits are not de-duplicated by file, so the top 5 can hold several chunks of one page. Direct
+wording hit rate is 0.952, paraphrase 0.636 (unchanged). Correct refusal is still 0 (no abstention).
+The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` are ignored by default).
 
 ## Decisions log
 
@@ -69,11 +65,20 @@ were computed from the same run.
 - Citation validity is strict (file exists and location resolves); false refusal is reported beside correct refusal: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - Held-out questions are excluded unless `--include-held-out` is passed: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - `paraphrase` flag; word overlap with source must be at most 0.8 for any question and 0.35 for paraphrase ones: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
+- Markdown dialect handling (front matter, admonitions, tabs, code includes, mkdocstrings, HTML): [ADR 0003](docs/adr/0003-markdown-dialect.md)
+- Chunking (about 500 tokens, overlap, whole code blocks), ordinal-independent chunk ids, schema and one transaction per document: [ADR 0004](docs/adr/0004-chunking-ids-and-storage.md)
+- `.docsindexignore` (gitignore syntax, via `pathspec`) plus defaults `SOURCES.md`, `LICENSE*`, hidden files, so corpus metadata is never indexed: [PR #4](https://github.com/syedanish591/docs-index/pull/4)
+- pypdf, python-docx, openpyxl and pathspec are runtime dependencies; `types-openpyxl` is dev-only
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
 
-- No retriever, parser or index exists in `src/` yet; `make index`, `serve`, `app`, `docker` are stubs that exit 1.
+- `make serve`, `app`, `docker` are stubs that exit 1. There is no retriever yet (M3).
+- Pages whose example code comes from `{* docs_src/... *}` includes have no code in their chunks
+  (the files are not in the corpus): ADR 0003.
+- Chunk size is estimated as 4 characters per token; 53 of 2146 chunks are under 100 characters
+  (short sections). Revisit when real embeddings exist (ADR 0004).
+- Failed files are retried on every run; XLSX cached formula values are empty if never computed.
 - Eval hit rate is file-level only. Add a location-level metric in M3 using `expected_location`.
 - Word overlap is a rough guide to question independence, checked only against the quoted text.
 - The 10 held-out questions are unused; score them once at the end of the retrieval work, not during tuning.
@@ -84,6 +89,12 @@ were computed from the same run.
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-13: milestone 2, parsing and storage
+- Added models, five parsers (bytes in, blocks out), chunker, SQLite store with migrations, indexer and `docs-index index`; wired `make index`; `make eval` now indexes first.
+- Corpus indexes to 2146 chunks, 0 failures; second run reports 155 unchanged and writes nothing.
+- Pointed the eval baseline at the stored chunks: hit rate @5 0.781 to 0.844, citation validity 0 to 1.0.
+- Left: PR review and merge, then M3.
 
 ### 2026-12-13: progress log
 - Added PROGRESS.md and the "Progress tracking" rules in CLAUDE.md, reconstructed from git log, merged PRs, `eval/results.md` and the ADRs.

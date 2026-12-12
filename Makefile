@@ -4,7 +4,7 @@ install:
 	uv sync
 
 index:
-	@echo "not implemented until milestone 2" >&2; exit 1
+	uv run docs-index index corpus/ --db .docs-index/index.db
 
 serve:
 	@echo "not implemented until milestone 5" >&2; exit 1
@@ -15,7 +15,7 @@ app:
 test:
 	uv run pytest
 
-eval:
+eval: index
 	uv run python -m eval.verify_questions
 	uv run python -m eval.run
 
