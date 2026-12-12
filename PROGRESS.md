@@ -7,11 +7,11 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 2 (parsing + storage) is merged ([PR #4](https://github.com/syedanish591/docs-index/pull/4)).
-  Follow-up branch `m2-code-includes` (code includes inlined, configurable chunking) is in review.
-- **Next concrete step:** branch `m3-search` from `main`: add the FTS5 keyword index and sqlite-vec
-  vectors as migrations 3 and 4, embed with fastembed (store the model name with every vector),
-  implement search, add a location-level eval metric, and run the chunk-size ablation (open item).
+- **Milestone:** 3 (semantic search) is complete on branch `m3-search`; PR "Milestone 3: semantic
+  search" is open and not merged.
+- **Next concrete step:** after the PR is merged, branch `m4-answers` from `main` and start
+  milestone 4 (LLM providers and answers). The FTS5 keyword index and hybrid ranking belong to
+  milestone 7; the held-out set has been scored once (see below) and must not be used for tuning.
 - **Blockers:** none.
 
 ## Milestones
@@ -21,7 +21,7 @@ Last updated: 2026-12-13
 | 0 | Setup + CI | done | [#1](https://github.com/syedanish591/docs-index/pull/1) | 2026-12-13 |
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
-| 3 | Search | not started | | |
+| 3 | Search | in review | PR "Milestone 3: semantic search" | 2026-12-13 |
 | 4 | Answers (LLM providers) | not started | | |
 | 5 | MCP server | not started | | |
 | 6 | Folder sync | not started | | |
@@ -32,32 +32,18 @@ Last updated: 2026-12-13
 
 ## Latest evaluation
 
-Still a keyword baseline: BM25 over the stored chunks (heading path + text), no embeddings, no
-abstention. The real retriever arrives in M3.
+- Date: 2026-12-13. Branch `m3-search`. `make eval`: bge-small-en-v1.5, 300-token chunks (2530),
+  semantic search, no abstention. Dev questions: 40 (32 answerable, 8 unanswerable).
 
-- Date: 2026-12-13. Branch `m2-code-includes`. Command: `make eval` (runs `make index` first).
-- Scope: dev questions only (40: 32 answerable, 8 unanswerable). The 10 held-out questions have
-  never been scored and must not be used for tuning.
+| Search | Hit rate @5 | MRR @10 | Multi-doc | Paraphrase hit @5 | Citation validity |
+|---|---|---|---|---|---|
+| M2 follow-up: chunk BM25, 2187 chunks | 0.844 (27/32) | 0.773 | 0.625 | 0.636 | 1.000 |
+| M3: bge-small-en-v1.5, 300 tokens, min 200 chars | 0.938 (30/32) | 0.876 | 0.875 | 0.818 | 1.000 (200/200) |
 
-| Search | Hit rate @5 | MRR @10 | Multi-doc | Citation validity |
-|---|---|---|---|---|
-| M1: file-level BM25 | 0.781 (25/32) | 0.610 | 0.250 | 0.000 (0/200) |
-| M2 (PR #4): chunk-level, 2146 chunks | 0.844 (27/32) | 0.763 | 0.750 | 1.000 (200/200) |
-| M2 follow-up: code inlined, small chunks merged, 2187 chunks | 0.844 (27/32) | 0.773 | 0.625 | 1.000 (200/200) |
-
-Inlining code alone (2215 chunks, `--min-chunk-chars 0`) gives MRR 0.773 and multi-doc 0.750, so the
-merge step accounts for the multi-doc drop (6/8 to 5/8, one question). Chunk hits are not
-de-duplicated by file. Paraphrase hit rate is unchanged at 0.636; correct refusal is 0 (no
-abstention yet).
-
-| Chunk stats (characters) | PR #4 | Now |
-|---|---|---|
-| Chunks | 2146 | 2187 |
-| Min / median / p95 / max | 27 / 463 / 1974 / 2944 | 27 / 573 / 2029 / 3399 |
-| Under 100 chars | 53 | 34 |
-| Under 200 chars | not measured | 384 |
-
-Indexed: 155 files (`SOURCES.md`, `LICENSE*`, hidden files and `includes/` are ignored).
+Held-out (scored once, 2026-12-13, after the defaults were chosen): hit@5 1.000 (8/8), MRR 0.854,
+multi-doc 1/2, citation validity 50/50. Do not score again for tuning. Full comparison table
+(3 models, 3 chunk settings, BM25 alongside, latency, DB size) is in `eval/results.md`; reasoning
+in [ADR 0005](docs/adr/0005-embedding-model-and-search-defaults.md). Correct refusal is still 0.
 
 ## Decisions log
 
@@ -74,6 +60,7 @@ Indexed: 155 files (`SOURCES.md`, `LICENSE*`, hidden files and `includes/` are i
 - Held-out questions are excluded unless `--include-held-out` is passed: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - `paraphrase` flag; word overlap with source must be at most 0.8 for any question and 0.35 for paraphrase ones: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - Code includes are inlined from `corpus/includes/` (305 files at the pinned commit, `scripts/fetch_includes.py`); a page's `inputs_sha256` covers its includes and the chunk settings: ADR 0003, `corpus/SOURCES.md`
+- Embeddings: bge-small-en-v1.5 via fastembed, vec0 table keyed by chunk id with model per vector, cache by text hash + model, chunk target now 300 tokens: [ADR 0005](docs/adr/0005-embedding-model-and-search-defaults.md)
 - Chunk target/minimum configurable (`ChunkConfig`, `--chunk-tokens`, `--min-chunk-chars`); small chunks merge into a neighbour in the same section: ADR 0004
 - Markdown dialect handling (front matter, admonitions, tabs, code includes, mkdocstrings, HTML): [ADR 0003](docs/adr/0003-markdown-dialect.md)
 - Chunking (about 500 tokens, overlap, whole code blocks), ordinal-independent chunk ids, schema and one transaction per document: [ADR 0004](docs/adr/0004-chunking-ids-and-storage.md)
@@ -83,17 +70,18 @@ Indexed: 155 files (`SOURCES.md`, `LICENSE*`, hidden files and `includes/` are i
 
 ## Open issues and known limitations
 
-- `make serve`, `app`, `docker` are stubs that exit 1. There is no retriever yet (M3).
-- **Chunk-size ablation in milestone 3.** Target (500 tokens), minimum (200 chars) and overlap (50
-  tokens) are untested defaults; vary `--chunk-tokens` / `--min-chunk-chars` against the dev set
-  once real retrieval exists. 384 chunks stay under 200 chars because single-chunk sections cannot
-  merge across headings.
+- `make serve`, `app`, `docker` are stubs that exit 1.
+- Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
+  question. Embedding the heading path with the text was not ablated.
+- vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
+- No abstention or score threshold yet (correct refusal 0); FTS5 and hybrid ranking arrive in M7.
+- Comparison index times were measured on a busy laptop and are rough.
 - Included code samples repeat near-identical variants on some pages (ADR 0003).
 - Chunk size is estimated as 4 characters per token (ADR 0004); revisit with real embeddings.
 - Failed files are retried on every run; XLSX cached formula values are empty if never computed.
-- Eval hit rate is file-level only. Add a location-level metric in M3 using `expected_location`.
+- Eval hit rate is file-level only. A location-level metric using `expected_location` is still to do.
 - Word overlap is a rough guide to question independence, checked only against the quoted text.
-- The 10 held-out questions are unused; score them once at the end of the retrieval work, not during tuning.
+- Held-out questions were scored once at the end of M3; a later `make eval` rewrites results.md without that section.
 - `eval/`, `scripts/` and `tests/` are not in the coverage gate (it covers `src/` only).
 - Corpus: 22 `reference/` pages are mkdocstrings stubs; pages that include `docs_src/` code show the
   directive, not the code; PDF page breaks come from the fixture generator.
@@ -101,6 +89,11 @@ Indexed: 155 files (`SOURCES.md`, `LICENSE*`, hidden files and `includes/` are i
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-13: milestone 3, semantic search (m3-search)
+- Added Embedder + fastembed, embedding cache, migration 3 (vec0), `search()`, `docs-index search`, CI model cache, fake-embedder tests plus one slow real-model test.
+- Compared 3 models then 3 chunk settings on dev only; chose bge-small-en-v1.5 at 300 tokens (hit@5 0.844 to 0.938, MRR 0.773 to 0.876). Held-out scored once: hit@5 8/8.
+- Left: PR review and merge, then M4.
 
 ### 2026-12-13: milestone 2 follow-up (m2-code-includes)
 - Merged PR #4 after adding `.docsindexignore` and default ignores (`SOURCES.md`, `LICENSE*`, hidden files).

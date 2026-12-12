@@ -58,6 +58,13 @@ chunk settings with the winner only (no full grid).
 - **Min chunk chars: 200 (unchanged).** 0 vs 200 differs by 0.006 MRR with identical hit@5 and
   multi-doc: no evidence to change it, and fewer tiny chunks is better for display.
 
+## Held-out score (scored once, after the choice above)
+
+10 questions (8 answerable, 2 unanswerable): hit@5 1.000 (8/8), MRR@10 0.854, multi-doc 0.500 (1/2),
+citation validity 1.000 (50/50), correct refusal 0 (no abstention yet). Eight questions give a very
+wide interval; read it as "no sign of overfitting to the dev set", not as an accuracy estimate. It
+is not to be re-run for tuning; the table is kept in `eval/results.md` until the next held-out check.
+
 ## Caveats
 
 - With 32 answerable questions one question is 0.031 of hit@5 and 0.125 of multi-doc (8

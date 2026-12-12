@@ -29,9 +29,31 @@ Missed (no expected file in top 5): q09, q21
 
 Answered but should refuse: q41, q42, q44, q45, q46, q48, q49, q50
 
-## Held-out questions
+## Held-out questions (10: 8 answerable, 2 unanswerable)
 
-Not evaluated in this run. They are reserved for a final check and must never be used for tuning (`--include-held-out` to score them).
+Final check only. Do not tune against these.
+
+| Metric | Value |
+|---|---|
+| Hit rate @5 | 1.000 (8/8) |
+| MRR @10 | 0.854 (over 8 answerable) |
+| Multi-document, all files in top 5 | 0.500 (1/2) |
+| Citation validity | 1.000 (50/50) |
+| Correct refusal rate | 0.000 (0/2) |
+| False refusal rate (answerable) | 0.000 (0/8) |
+
+| Question type | Hit rate @5 |
+|---|---|
+| changes | 1.000 (3/3) |
+| howto | 1.000 (2/2) |
+| lookup | 1.000 (3/3) |
+
+| Question wording | Hit rate @5 |
+|---|---|
+| direct (source wording) | 1.000 (7/7) |
+| paraphrase (plain wording) | 1.000 (1/1) |
+
+Answered but should refuse: q43, q47
 
 ## Model and chunk-setting comparison (dev questions only)
 
@@ -69,4 +91,5 @@ BM25 over the same chunks (keyword baseline):
 |---|---|---|---|---|
 | 2cb95a2 (M1) | file-level BM25 | 0.781 (25/32) | 0.610 | 0.000 (0/200) |
 | fa9e184 (M2, PR #4) | chunk-level BM25, 2146 chunks | 0.844 (27/32) | 0.763 | 1.000 (200/200) |
-| M2 code includes (this run) | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) | 0.773 | 1.000 (200/200) |
+| M2 code includes | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) | 0.773 | 1.000 (200/200) |
+| M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) | 0.876 | 1.000 (200/200) |
