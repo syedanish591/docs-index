@@ -149,6 +149,32 @@ def test_hidden_files_and_folders_are_skipped(tmp_path: Path) -> None:
     assert skipped == 2
 
 
+def test_default_ignore_covers_corpus_metadata(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    (folder / "sub").mkdir(parents=True)
+    for name in ("SOURCES.md", "LICENSE-x.txt", "LICENSE", "sub/SOURCES.md", "sub/LICENSE.md"):
+        (folder / name).write_text("metadata")
+    (folder / "SOURCES-notes.md").write_text("kept: different name")
+    (folder / "guide.md").write_text("kept")
+    files, skipped = discover(folder)
+    assert [name for name, _ in files] == ["SOURCES-notes.md", "guide.md"]
+    assert skipped == 5
+
+
+def test_docsindexignore_adds_patterns_and_can_reinclude(tmp_path: Path) -> None:
+    folder = tmp_path / "docs"
+    (folder / "drafts").mkdir(parents=True)
+    (folder / "drafts" / "wip.md").write_text("x")
+    (folder / "drafts" / "keep.md").write_text("x")
+    (folder / "notes.txt").write_text("x")
+    (folder / "SOURCES.md").write_text("x")
+    (folder / ".docsindexignore").write_text(
+        "# comment\ndrafts/*\n!drafts/keep.md\n*.txt\n!SOURCES.md\n"
+    )
+    files, _ = discover(folder)
+    assert [name for name, _ in files] == ["SOURCES.md", "drafts/keep.md"]
+
+
 def test_symlink_outside_the_folder_is_not_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside.md"
     outside.write_text("private")

@@ -11,6 +11,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pathspec import GitIgnoreSpec
+
 from docs_index.chunker import chunk_blocks
 from docs_index.models import SUFFIXES, Document, Status, sha256_hex
 from docs_index.parsers import ParseError, parse
@@ -26,8 +28,22 @@ class IndexReport:
     updated: int = 0
     failed: int = 0
     removed: int = 0
-    skipped: int = 0  # unsupported type, hidden, or outside the folder
+    skipped: int = 0  # unsupported type, ignored, or outside the folder
     failures: list[tuple[str, str]] = field(default_factory=lambda: [])
+
+
+IGNORE_FILE = ".docsindexignore"
+DEFAULT_IGNORE = ("SOURCES.md", "LICENSE*", ".*")  # corpus metadata and hidden files
+
+
+def load_ignore(root: Path) -> GitIgnoreSpec:
+    """Default patterns plus the folder's ``.docsindexignore`` (gitignore syntax, if present)."""
+    patterns = list(DEFAULT_IGNORE)
+    try:
+        patterns += (root / IGNORE_FILE).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return GitIgnoreSpec.from_lines(patterns)
 
 
 def discover(root: Path) -> tuple[list[tuple[str, Path]], int]:
@@ -38,9 +54,10 @@ def discover(root: Path) -> tuple[list[tuple[str, Path]], int]:
     base = root.resolve()
     found: list[tuple[str, Path]] = []
     skipped = 0
+    ignore = load_ignore(base)
     for path in sorted(base.rglob("*")):
         relative = path.relative_to(base)
-        if any(part.startswith(".") for part in relative.parts):
+        if ignore.match_file(relative.as_posix() + ("/" if path.is_dir() else "")):
             skipped += path.is_file()
             continue
         if not path.is_file():

@@ -49,7 +49,7 @@ abstention. The real retriever arrives in M3.
 
 Chunk hits are not de-duplicated by file, so the top 5 can hold several chunks of one page. Direct
 wording hit rate is 0.952, paraphrase 0.636 (unchanged). Correct refusal is still 0 (no abstention).
-The corpus index holds 2151 chunks from 157 files (also `SOURCES.md` and the licence text).
+The corpus index holds 2146 chunks from 155 files (`SOURCES.md` and `LICENSE*` are ignored by default).
 
 ## Decisions log
 
@@ -67,7 +67,8 @@ The corpus index holds 2151 chunks from 157 files (also `SOURCES.md` and the lic
 - `paraphrase` flag; word overlap with source must be at most 0.8 for any question and 0.35 for paraphrase ones: [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 - Markdown dialect handling (front matter, admonitions, tabs, code includes, mkdocstrings, HTML): [ADR 0003](docs/adr/0003-markdown-dialect.md)
 - Chunking (about 500 tokens, overlap, whole code blocks), ordinal-independent chunk ids, schema and one transaction per document: [ADR 0004](docs/adr/0004-chunking-ids-and-storage.md)
-- pypdf, python-docx and openpyxl are runtime dependencies; `types-openpyxl` is dev-only
+- `.docsindexignore` (gitignore syntax, via `pathspec`) plus defaults `SOURCES.md`, `LICENSE*`, hidden files, so corpus metadata is never indexed: [PR #4](https://github.com/syedanish591/docs-index/pull/4)
+- pypdf, python-docx, openpyxl and pathspec are runtime dependencies; `types-openpyxl` is dev-only
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -75,7 +76,7 @@ The corpus index holds 2151 chunks from 157 files (also `SOURCES.md` and the lic
 - `make serve`, `app`, `docker` are stubs that exit 1. There is no retriever yet (M3).
 - Pages whose example code comes from `{* docs_src/... *}` includes have no code in their chunks
   (the files are not in the corpus): ADR 0003.
-- Chunk size is estimated as 4 characters per token; 53 of 2151 chunks are under 100 characters
+- Chunk size is estimated as 4 characters per token; 53 of 2146 chunks are under 100 characters
   (short sections). Revisit when real embeddings exist (ADR 0004).
 - Failed files are retried on every run; XLSX cached formula values are empty if never computed.
 - Eval hit rate is file-level only. Add a location-level metric in M3 using `expected_location`.
@@ -91,7 +92,7 @@ The corpus index holds 2151 chunks from 157 files (also `SOURCES.md` and the lic
 
 ### 2026-12-13: milestone 2, parsing and storage
 - Added models, five parsers (bytes in, blocks out), chunker, SQLite store with migrations, indexer and `docs-index index`; wired `make index`; `make eval` now indexes first.
-- Corpus indexes to 2151 chunks, 0 failures; second run reports 157 unchanged and writes nothing.
+- Corpus indexes to 2146 chunks, 0 failures; second run reports 155 unchanged and writes nothing.
 - Pointed the eval baseline at the stored chunks: hit rate @5 0.781 to 0.844, citation validity 0 to 1.0.
 - Left: PR review and merge, then M3.
 

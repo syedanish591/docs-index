@@ -38,7 +38,7 @@ every run. Files that disappear are removed (reported as `removed`).
 
 **Input safety.** Files are read once into memory and parsed from those bytes, so the hash always
 describes what was parsed. Each path is resolved and must stay inside the indexed folder (symlinks
-that leave it are skipped); hidden files and folders are skipped; files over 100 MB fail without
+that leave it are skipped); hidden files and folders are skipped, as are `SOURCES.md` and `LICENSE*` (corpus metadata); a `.docsindexignore` in the folder adds gitignore-style patterns and can re-include with `!`; files over 100 MB fail without
 being read.
 
 ## Consequences
