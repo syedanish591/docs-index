@@ -7,8 +7,8 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 4 (answers with citations) is complete on branch `m4-answers`; PR "Milestone 4:
-  answers with citations" is open and not merged. PR #6 (milestone 3) was squash-merged first.
+- **Milestone:** 4 (answers with citations) is complete on branch `m4-answers`; PR
+  [#7](https://github.com/syedanish591/docs-index/pull/7) is open and not merged. PR #6 (milestone 3) was squash-merged first.
 - **Next concrete step:** after the PR is merged, branch `m5-mcp` from `main` and start milestone 5
   (MCP server: search_documents, read_page, list_documents, get_outline, index_status; read-only).
 - **Owner decisions needed:** (1) q41 in the eval set is arguably answerable (see ADR 0006); keep
