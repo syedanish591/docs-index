@@ -7,11 +7,12 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 3 (semantic search) is complete on branch `m3-search`; PR "Milestone 3: semantic
-  search" is open and not merged.
-- **Next concrete step:** after the PR is merged, branch `m4-answers` from `main` and start
-  milestone 4 (LLM providers and answers). The FTS5 keyword index and hybrid ranking belong to
-  milestone 7; the held-out set has been scored once (see below) and must not be used for tuning.
+- **Milestone:** 4 (answers with citations) is complete on branch `m4-answers`; PR "Milestone 4:
+  answers with citations" is open and not merged. PR #6 (milestone 3) was squash-merged first.
+- **Next concrete step:** after the PR is merged, branch `m5-mcp` from `main` and start milestone 5
+  (MCP server: search_documents, read_page, list_documents, get_outline, index_status; read-only).
+- **Owner decisions needed:** (1) q41 in the eval set is arguably answerable (see ADR 0006); keep
+  or relabel. (2) Nothing blocks M5.
 - **Blockers:** none.
 
 ## Milestones
@@ -21,8 +22,8 @@ Last updated: 2026-12-13
 | 0 | Setup + CI | done | [#1](https://github.com/syedanish591/docs-index/pull/1) | 2026-12-13 |
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
-| 3 | Search | in review | PR "Milestone 3: semantic search" | 2026-12-13 |
-| 4 | Answers (LLM providers) | not started | | |
+| 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
+| 4 | Answers (LLM providers) | in review | PR "Milestone 4: answers with citations" | 2026-12-13 |
 | 5 | MCP server | not started | | |
 | 6 | Folder sync | not started | | |
 | 7 | Hybrid search + rerank | not started | | |
@@ -32,18 +33,25 @@ Last updated: 2026-12-13
 
 ## Latest evaluation
 
-- Date: 2026-12-13. Branch `m3-search`. `make eval`: bge-small-en-v1.5, 300-token chunks (2530),
-  semantic search, no abstention. Dev questions: 40 (32 answerable, 8 unanswerable).
+Date 2026-12-13, branch `m4-answers`, `make eval`. bge-small-en-v1.5, 300-token chunks, dev
+questions only: 40 (32 answerable, 8 unanswerable).
 
-| Search | Hit rate @5 | MRR @10 | Multi-doc | Paraphrase hit @5 | Citation validity |
+Retrieval (unchanged since M3, plus the new location metric):
+
+| Search | Hit @5 (file) | Location hit @5 | MRR @10 | Multi-doc (files / locations) |
+|---|---|---|---|---|
+| M3 semantic | 0.938 (30/32) | 0.750 (24/32) | 0.876 | 0.875 / 0.375 |
+
+Answers (Gemini -> Groq -> Ollama; Gemini answered all 40; refusal threshold 0.66):
+
+| Coverage | Every fact | Citation validity | Correct refusal | False refusal | Latency med / p95 |
 |---|---|---|---|---|---|
-| M2 follow-up: chunk BM25, 2187 chunks | 0.844 (27/32) | 0.773 | 0.625 | 0.636 | 1.000 |
-| M3: bge-small-en-v1.5, 300 tokens, min 200 chars | 0.938 (30/32) | 0.876 | 0.875 | 0.818 | 1.000 (200/200) |
+| 0.781 | 23/32 | 1.000 (42/42) | 0.875 (7/8) | 0.125 (4/32) | 0.8 s / 1.2 s |
 
-Held-out (scored once, 2026-12-13, after the defaults were chosen): hit@5 1.000 (8/8), MRR 0.854,
-multi-doc 1/2, citation validity 50/50. Do not score again for tuning. Full comparison table
-(3 models, 3 chunk settings, BM25 alongside, latency, DB size) is in `eval/results.md`; reasoning
-in [ADR 0005](docs/adr/0005-embedding-model-and-search-defaults.md). Correct refusal is still 0.
+Groq alone: coverage 0.594, 6/8 refused correctly, 6/32 false refusals. Ollama phi3:mini alone:
+0.534, 4/8, 2/29 (3 questions failed), 13 s median. Citations valid in all three. Details and
+reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out scores live in
+`eval/results-heldout.md` (append-only); only the M3 run is recorded, M4 answers were not scored on it.
 
 ## Decisions log
 
@@ -66,22 +74,27 @@ in [ADR 0005](docs/adr/0005-embedding-model-and-search-defaults.md). Correct ref
 - Chunking (about 500 tokens, overlap, whole code blocks), ordinal-independent chunk ids, schema and one transaction per document: [ADR 0004](docs/adr/0004-chunking-ids-and-storage.md)
 - `.docsindexignore` (gitignore syntax, via `pathspec`) plus defaults `SOURCES.md`, `LICENSE*`, hidden files, so corpus metadata is never indexed: [PR #4](https://github.com/syedanish591/docs-index/pull/4)
 - pypdf, python-docx, openpyxl and pathspec are runtime dependencies; `types-openpyxl` is dev-only
+- One OpenAI-compatible httpx client for Gemini, Groq and Ollama; models, URLs, timeouts and threshold are pydantic-settings; fallback Gemini -> Groq -> Ollama; cache by prompt hash + model: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md)
+- Citations are validated against the chunks the model was shown; none valid means "Not found in the documents."; refusal = score floor 0.66 (dev-tuned) + model found=false: ADR 0006
+- Real-LLM eval runs locally and in the nightly/manual `Answer evaluation` workflow, never on PRs: [PR "Milestone 4"](https://github.com/syedanish591/docs-index/pulls)
+- Held-out results go to `eval/results-heldout.md` (append-only), location-level metric added: PR "Milestone 4"
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
 
-- `make serve`, `app`, `docker` are stubs that exit 1.
+- `make serve`, `app`, `docker` are stubs that exit 1. The quota-exhausted path (long Retry-After) is unit-tested only.
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
-- No abstention or score threshold yet (correct refusal 0); FTS5 and hybrid ranking arrive in M7.
+- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. FTS5 and hybrid ranking arrive in M7 and should fix the 4 false refusals (release-notes sections).
+- Groq free tier is limited by tokens per minute (8,000): about 3 prompts a minute; it is a fallback, not a workhorse. phi3:mini aborts on 3 dev questions (token repeat) and is over 10x slower.
+- q41 is arguably answerable; key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
 - Included code samples repeat near-identical variants on some pages (ADR 0003).
 - Chunk size is estimated as 4 characters per token (ADR 0004); revisit with real embeddings.
 - Failed files are retried on every run; XLSX cached formula values are empty if never computed.
-- Eval hit rate is file-level only. A location-level metric using `expected_location` is still to do.
 - Word overlap is a rough guide to question independence, checked only against the quoted text.
-- Held-out questions were scored once at the end of M3; a later `make eval` rewrites results.md without that section.
+- Held-out: only the M3 summary survives (seeded in results-heldout.md from PROGRESS.md); the DOCX location metric compares heading path only.
 - `eval/`, `scripts/` and `tests/` are not in the coverage gate (it covers `src/` only).
 - Corpus: 22 `reference/` pages are mkdocstrings stubs; pages that include `docs_src/` code show the
   directive, not the code; PDF page breaks come from the fixture generator.
@@ -90,37 +103,16 @@ in [ADR 0005](docs/adr/0005-embedding-model-and-search-defaults.md). Correct ref
 
 ## Session log (newest first)
 
+### 2026-12-13: milestone 4, answers with citations (m4-answers)
+- Squash-merged PR #6; local main had diverged only by a commit already inside the squash, reset to origin.
+- Fixed eval: held-out to `results-heldout.md`, location-level metric (24/32 vs 30/32 file-level).
+- Added settings, `llm.py` (one httpx client, retries, throttle, fallback, cache), `answer.py`, `docs-index ask`, `eval/answers.py`, `eval/facts.py`, `eval/tune_threshold.py`, nightly workflow, ADR 0006.
+- Real runs found: Gemini 2.5 flash retired for new users, Groq TPM limit, error bodies leaking an org id (now scrubbed), empty key counted as set, duplicate source lines (merged).
+- Left: PR review and merge, then M5.
+
 ### 2026-12-13: milestone 3, semantic search (m3-search)
 - Added Embedder + fastembed, embedding cache, migration 3 (vec0), `search()`, `docs-index search`, CI model cache, fake-embedder tests plus one slow real-model test.
 - Compared 3 models then 3 chunk settings on dev only; chose bge-small-en-v1.5 at 300 tokens (hit@5 0.844 to 0.938, MRR 0.773 to 0.876). Held-out scored once: hit@5 8/8.
 - Left: PR review and merge, then M4.
 
-### 2026-12-13: milestone 2 follow-up (m2-code-includes)
-- Merged PR #4 after adding `.docsindexignore` and default ignores (`SOURCES.md`, `LICENSE*`, hidden files).
-- Fetched the 305 included code files, inlined them (with `ln[...]` ranges), made chunk sizes configurable and merged small chunks; schema migration 2 adds `inputs_sha256`.
-- Eval: MRR 0.763 to 0.773, hit rate unchanged, multi-doc 0.750 to 0.625.
-
-### 2026-12-13: milestone 2, parsing and storage
-- Added models, five parsers (bytes in, blocks out), chunker, SQLite store with migrations, indexer and `docs-index index`; wired `make index`; `make eval` now indexes first.
-- Corpus indexes to 2146 chunks, 0 failures; second run reports 155 unchanged and writes nothing.
-- Pointed the eval baseline at the stored chunks: hit rate @5 0.781 to 0.844, citation validity 0 to 1.0.
-- Left: PR review and merge, then M3.
-
-### 2026-12-13: progress log
-- Added PROGRESS.md and the "Progress tracking" rules in CLAUDE.md, reconstructed from git log, merged PRs, `eval/results.md` and the ADRs.
-- Left: start milestone 2 on a new branch after this PR is merged.
-- Blockers: none. Need the M2 "done when" check from the owner.
-
-### 2026-12-13: milestone 1 review round (PR #2)
-- Reworded 10 questions that echoed the docs, added 12 plain-wording `paraphrase` questions and the overlap checks.
-- Replaced q41 (the release notes mention "rate limits"); made q34 and q38 rely on explicit text only.
-- Baseline hit rate @5 moved from 0.906 to 0.781 because the questions got harder. Merged.
-
-### 2026-12-13: milestone 1, corpus and evaluation set (PR #2)
-- Added 150 FastAPI doc pages, 5 generated PDF/DOCX files, 50 verified questions, the metrics runner and a BM25 baseline.
-- The verifier caught a question I had marked unanswerable that the release notes answer.
-- Reviewed and fixed in the next entry.
-
-### 2026-12-13: milestone 0, setup and CI (PR #1)
-- Added pyproject (uv, ruff, pyright, pytest), Makefile, pre-commit, GitHub Actions CI, ADR 0001 and README.
-- Fixed `setup-uv` pinning after finding it has no floating major tag. Merged.
+Older entries (milestones 0 to 2) are in [docs/progress-archive.md](docs/progress-archive.md).

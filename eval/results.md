@@ -75,3 +75,33 @@ BM25 over the same chunks (keyword baseline):
 | fa9e184 (M2, PR #4) | chunk-level BM25, 2146 chunks | 0.844 (27/32) | 0.763 | 1.000 (200/200) |
 | M2 code includes | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) | 0.773 | 1.000 (200/200) |
 | M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) | 0.876 | 1.000 (200/200) |
+
+<!-- answers:start -->
+## Answer evaluation (dev questions: 32 answerable, 8 unanswerable)
+
+System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b) -> ollama (phi3:mini), BAAI/bge-small-en-v1.5**, refusal threshold 0.66 on the best retrieval score. Key facts are matched by normalised text (`eval/facts.py`), with no LLM judge. Latency is the LLM time only; a cached reply keeps the latency it was first measured with.
+
+| Metric | Value |
+|---|---|
+| Key-fact coverage (answerable; a refusal scores 0) | 0.781 |
+| Key-fact coverage, answered questions only | 0.893 |
+| Answers with every key fact | 0.719 (23/32) |
+| Citation validity | 1.000 (42/42) |
+| Answers citing an expected file | 1.000 (28/28) |
+| Answers citing an expected page/section | 0.857 (24/28) |
+| Correct refusal (unanswerable questions) | 0.875 (7/8) |
+| False refusal (answerable questions) | 0.125 (4/32) |
+| LLM latency, median / p95 | 0.8s / 1.2s |
+| Answered by | gemini 40 |
+| Replies served from the cache | 40/40 |
+
+| Refusal reasons | Unanswerable (correct) | Answerable (false) |
+|---|---|---|
+| model_not_found | 7 | 4 |
+
+Answered but should refuse: q41
+
+Refused but answerable: q21, q25, q29, q30
+
+Answered but missing a key fact: q31 (0.00), q32 (0.50), q33 (0.50), q37 (0.50), q39 (0.50)
+<!-- answers:end -->
