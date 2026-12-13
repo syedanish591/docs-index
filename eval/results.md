@@ -7,9 +7,9 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 
 | Metric | Value |
 |---|---|
-| Hit rate @5 (correct file) | 0.939 (31/33) |
-| Location hit @5 (correct file and page/section) | 0.758 (25/33) |
-| MRR @10 | 0.880 (over 33 answerable) |
+| Hit rate @5 (correct file) | 0.909 (30/33) |
+| Location hit @5 (correct file and page/section) | 0.727 (24/33) |
+| MRR @10 | 0.849 (over 33 answerable) |
 | Multi-document, all files in top 5 | 0.875 (7/8) |
 | Multi-document, all locations in top 5 | 0.375 (3/8) |
 | Citation validity | 1.000 (205/205) |
@@ -19,17 +19,17 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 | Question type | Hit rate @5 |
 |---|---|
 | changes | 1.000 (11/11) |
-| howto | 0.933 (14/15) |
-| lookup | 0.857 (6/7) |
+| howto | 0.875 (14/16) |
+| lookup | 0.833 (5/6) |
 
 | Question wording | Hit rate @5 |
 |---|---|
-| direct (source wording) | 1.000 (22/22) |
+| direct (source wording) | 0.955 (21/22) |
 | paraphrase (plain wording) | 0.818 (9/11) |
 
-Missed (no expected file in top 5): q09, q21
+Missed (no expected file in top 5): q09, q21, q52
 
-Location missed (no hit at an expected page/section in top 5): q09, q19, q21, q25, q29, q30, q31, q32
+Location missed (no hit at an expected page/section in top 5): q09, q19, q21, q25, q29, q30, q31, q32, q52
 
 Answered but should refuse: q42, q44, q45, q46, q48, q49, q50, q51
 
@@ -85,6 +85,7 @@ not comparable question for question.
 |---|---|---|
 | 2026-12-13 | q41 (email notifications) relabelled from unanswerable to answerable (howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, key fact `BackgroundTasks`) | The background-tasks page's opening example is sending an email notification after the response, so the corpus does answer it. The old ABSENT terms were too narrow. Found by reading the answers in M4 (ADR 0006). |
 | 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) | Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by `eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |
+| 2026-12-13 | q52 added ("How do I run code after returning a response?", howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, not a paraphrase); q04 (password hashing algorithm, an easy direct lookup) removed | q52 was added because semantic-only search ranked this page 4th or lower in a manual test through Claude Desktop, so it is a real case the dev set did not cover. q04 is replaced so the totals stay balanced (51 questions, 10 unanswerable, 10 multi-document, 10 held out; dev 41: 33 answerable, 8 unanswerable). Scores before and after are not comparable. |
 
 <!-- answers:start -->
 ## Answer evaluation (dev questions: 33 answerable, 8 unanswerable)
@@ -93,12 +94,12 @@ System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b)
 
 | Metric | Value |
 |---|---|
-| Key-fact coverage (answerable; a refusal scores 0) | 0.788 |
-| Key-fact coverage, answered questions only | 0.897 |
-| Answers with every key fact | 0.727 (24/33) |
+| Key-fact coverage (answerable; a refusal scores 0) | 0.758 |
+| Key-fact coverage, answered questions only | 0.862 |
+| Answers with every key fact | 0.697 (23/33) |
 | Citation validity | 1.000 (42/42) |
-| Answers citing an expected file | 1.000 (29/29) |
-| Answers citing an expected page/section | 0.862 (25/29) |
+| Answers citing an expected file | 0.966 (28/29) |
+| Answers citing an expected page/section | 0.828 (24/29) |
 | Correct refusal (unanswerable questions) | 1.000 (8/8) |
 | False refusal (answerable questions) | 0.121 (4/33) |
 | LLM latency, median / p95 | 0.8s / 1.2s |
@@ -111,5 +112,5 @@ System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b)
 
 Refused but answerable: q21, q25, q29, q30
 
-Answered but missing a key fact: q31 (0.00), q32 (0.50), q33 (0.50), q37 (0.50), q39 (0.50)
+Answered but missing a key fact: q31 (0.00), q32 (0.50), q33 (0.50), q37 (0.50), q39 (0.50), q52 (0.00)
 <!-- answers:end -->
