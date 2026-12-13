@@ -17,7 +17,14 @@ from pathlib import Path
 
 import sqlite_vec  # pyright: ignore[reportMissingTypeStubs]
 
-from docs_index.models import Chunk, Document, DocumentType, Location, Status
+from docs_index.models import (
+    Chunk,
+    Document,
+    DocumentType,
+    Location,
+    Status,
+    make_chunk_id,
+)
 
 VECTOR_DIM = 384
 
@@ -216,6 +223,51 @@ class Store:
             if row is not None:
                 self._delete_chunks(int(row[0]))
             self._db.execute("DELETE FROM documents WHERE path = ?", (path,))
+
+    def touch_document(self, path: str, mtime_ns: int, size: int) -> None:
+        """Record a new mtime and size for a document whose bytes did not change."""
+        with self._transaction():
+            self._db.execute(
+                "UPDATE documents SET mtime_ns = ?, size = ? WHERE path = ?", (mtime_ns, size, path)
+            )
+
+    def rename_document(self, old: str, new: str, mtime_ns: int) -> None:
+        """Move a document to a new path, keeping its chunks and vectors (one transaction).
+
+        Chunk ids contain the path, so they are re-derived for the new one; otherwise a new file
+        later created at the old path with the same text would collide with them. vec0 will not
+        update a primary key, so each vector is copied under its new id.
+        """
+        with self._transaction():
+            row = self._db.execute("SELECT id FROM documents WHERE path = ?", (old,)).fetchone()
+            if row is None:
+                raise KeyError(old)
+            document_id = int(row[0])
+            self._db.execute(
+                "UPDATE documents SET path = ?, mtime_ns = ? WHERE id = ?",
+                (new, mtime_ns, document_id),
+            )
+            seen: dict[str, int] = {}
+            chunks = self._db.execute(
+                "SELECT id, text_sha256 FROM chunks WHERE document_id = ? ORDER BY ordinal",
+                (document_id,),
+            ).fetchall()
+            for chunk_id, digest in chunks:
+                repeat = seen.get(digest, 0)
+                seen[digest] = repeat + 1
+                fresh = make_chunk_id(new, digest, repeat)
+                if fresh == chunk_id:
+                    continue
+                vector = self._db.execute(
+                    "SELECT model, embedding FROM chunk_vectors WHERE chunk_id = ?", (chunk_id,)
+                ).fetchone()
+                if vector is not None:
+                    self._db.execute("DELETE FROM chunk_vectors WHERE chunk_id = ?", (chunk_id,))
+                    self._db.execute(
+                        "INSERT INTO chunk_vectors (chunk_id, model, embedding) VALUES (?,?,?)",
+                        (fresh, vector[0], vector[1]),
+                    )
+                self._db.execute("UPDATE chunks SET id = ? WHERE id = ?", (fresh, chunk_id))
 
     def set_meta(self, values: dict[str, str]) -> None:
         with self._transaction():
