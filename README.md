@@ -3,7 +3,7 @@
 A local-first RAG system: it indexes a folder of documents, keeps the index in sync as files
 change, and serves hybrid search with page-level citations over MCP.
 
-Status: milestone 5 (MCP server). See `docs/adr/` for the design decisions and
+Status: milestone 6 (live folder sync). See `docs/adr/` for the design decisions and
 `PROGRESS.md` for where the project stands.
 
 ## Development
@@ -82,6 +82,25 @@ the environment or `.env`) and rejects any request without `Authorization: Beare
 use it from Claude Code: `claude mcp add --transport http docs-index http://127.0.0.1:8765/mcp
 --header "Authorization: Bearer <token>"`. `--host` can bind another address; put TLS in front
 of it if you do.
+
+## Keep the index in sync with the folder
+
+```
+uv run docs-index watch corpus/                   # index, then follow changes
+uv run docs-index serve --watch --root corpus/    # the MCP server, with the watcher beside it
+```
+
+Adding, editing, renaming and deleting files shows up in search about 1.5 seconds after the save
+(1 second for a delete). A rename keeps the document's chunks and vectors; an edit re-embeds only
+the changed chunks; a re-scan of an unchanged folder reads no files and writes nothing. Editor and
+download scratch files (`~$*`, `*.swp`, `*.tmp`, `*.part`, `.DS_Store`) are ignored, a file still
+being copied is indexed once it stops changing, and `.docsindexignore` is respected. A full scan
+runs at start and every 10 minutes (`--scan-interval`) to catch missed events; for network or
+cloud-synced folders where file events do not arrive, use `--poll` (rescan every 15 seconds, or
+`--poll 5`). `index_status` shows the watcher's state, queue length, last scan and last error.
+For Claude Desktop add `"--watch", "--root", "<folder>"` to the server's `args`. Design and
+trade-offs: [ADR 0008](docs/adr/0008-folder-sync.md). `make sync-loop` runs the sync tests 20 times
+in a row.
 
 ## Demo corpus and evaluation
 

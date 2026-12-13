@@ -7,11 +7,13 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 5 (MCP server) is complete on branch `m5-mcp`; PR [#8](https://github.com/syedanish591/docs-index/pull/8) is
-  open and not merged. Milestone 4 was squash-merged as PR
-  [#7](https://github.com/syedanish591/docs-index/pull/7) (q41 relabelled, see the eval changelog).
-- **Next concrete step:** after the PR is merged, branch `m6-sync` from `main` and start milestone 6
-  (folder sync: watch the folder, re-index changed files, remove deleted ones).
+- **Milestone:** 6 (live folder sync) is complete on branch `m6-sync`; PR "Milestone 6: live
+  folder sync" is open and not merged. Milestone 5 was squash-merged as PR
+  [#8](https://github.com/syedanish591/docs-index/pull/8), the q52 eval change as
+  [#9](https://github.com/syedanish591/docs-index/pull/9).
+- **Next concrete step:** after the PR is merged, branch `m7-hybrid` from `main` and start
+  milestone 7 (FTS5 keyword index, hybrid ranking, reranking). q52 ("run code after returning a
+  response") is the motivating miss: semantic search ranks it outside the top 5.
 - **Owner decisions needed:** none.
 - **Blockers:** none.
 
@@ -24,8 +26,8 @@ Last updated: 2026-12-13
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
 | 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
 | 4 | Answers (LLM providers) | done | [#7](https://github.com/syedanish591/docs-index/pull/7) | 2026-12-13 |
-| 5 | MCP server | in review | [#8](https://github.com/syedanish591/docs-index/pull/8) (open, not merged) | 2026-12-13 |
-| 6 | Folder sync | not started | | |
+| 5 | MCP server | done | [#8](https://github.com/syedanish591/docs-index/pull/8) | 2026-12-13 |
+| 6 | Folder sync | in review | PR "Milestone 6: live folder sync" (open, not merged) | 2026-12-13 |
 | 7 | Hybrid search + rerank | not started | | |
 | 8 | Security + logging | not started | | |
 | 9 | UI + deploy | not started | | |
@@ -80,6 +82,7 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - Held-out results go to `eval/results-heldout.md` (append-only), location-level metric added: [PR #7](https://github.com/syedanish591/docs-index/pull/7)
 - MCP: `mcp` 2.3 (`MCPServer`, the renamed FastMCP), service layer without MCP types, five read-only tools, 8,000-char cap, paths confined to the indexed root, bearer token required for HTTP: [ADR 0007](docs/adr/0007-mcp-tool-design.md)
 - `meta` table (migration 4); a run that changes nothing still writes nothing, so `last_indexed_at` means "content last changed": ADR 0007
+- Sync: one `index_folder(only=...)` for full and incremental scans; size+mtime before SHA-256 (trusted only with a matching scan signature and a 2 s racy window); renames keep chunks and vectors; watchdog events only queue paths, one worker thread is the single writer; full scan every 10 min, `--poll` for network folders: [ADR 0008](docs/adr/0008-folder-sync.md)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -93,8 +96,9 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - Key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
 - Included code samples repeat near-identical variants on some pages (ADR 0003).
+- A same-size edit that also preserves the mtime of a file older than 2 s is not noticed by the stat check (ADR 0008). Events are best effort; the periodic scan is the safety net. Queue length in `index_status` is known only to the process that owns the watcher.
 - Chunk size is estimated as 4 characters per token (ADR 0004); revisit with real embeddings.
-- Failed files are retried on every run; XLSX cached formula values are empty if never computed.
+- Failed files are retried on every scan; XLSX cached formula values are empty if never computed.
 - Word overlap is a rough guide to question independence, checked only against the quoted text.
 - Held-out: only the M3 summary survives (seeded in results-heldout.md from PROGRESS.md); the DOCX location metric compares heading path only.
 - `eval/`, `scripts/` and `tests/` are not in the coverage gate (it covers `src/` only).
@@ -104,6 +108,13 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-13: milestone 6, live folder sync (m6-sync)
+- Merged PR #8 (after merging main into it; only PROGRESS.md conflicted) and PR #9 earlier. Quick fix first: temperature was already 0 for every provider, so the 0.106 gap between cached and fresh coverage is provider nondeterminism; `eval.answers --runs N` now repeats uncached and reports mean, min, max and unstable questions, and the nightly workflow uses `--runs 2`.
+- Added `sync.py` (`Syncer`: debounce, size-stable wait, batch retries with backoff, parse-failure retries, startup and timed scans, poll mode), `index_folder(only=...)` with stat-first change detection, rename detection and `Store.rename_document`/`touch_document`, `docs-index watch`, `serve --watch`, `LazyEmbedder`, the `sync` block of `index_status`, ADR 0008.
+- 48 sync tests (real watchdog events; waits are on observable state, never fixed sleeps) including a subprocess killed with `os._exit` mid-transaction. `scripts/flaky_check.sh` (`make sync-loop`) ran them 20 times in a row on macOS: 20/20 passed, 171 s.
+- Save to searchable with the real model and default settings (`scripts/measure_sync_latency.py`, 8 trials): add 1.54 s, edit 1.54 s, rename 1.53 s, delete 1.03 s median. A rescan of the unchanged 155-page corpus: 0.5 s, no file read, no write.
+- Left: PR review and merge, then M7.
 
 ### 2026-12-13: milestone 5, MCP server (m5-mcp)
 - Closed M4: relabelled q41, added q51 (51 questions, 10 unanswerable), re-ran the answer eval (cached except q51). `gh workflow run` could not dispatch `eval.yml` from a branch (404, the file must exist on the default branch), so the owner chose merge first; PR #7 squash-merged, then the workflow passed on `main` with the repo secrets (Gemini 41/41, 0 cache hits: coverage 0.682, correct refusal 8/8, false refusal 5/33, citations 39/39; lower coverage than the cached local run is normal model variance).
