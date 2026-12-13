@@ -40,13 +40,13 @@ Retrieval (unchanged since M3, plus the new location metric):
 
 | Search | Hit @5 (file) | Location hit @5 | MRR @10 | Multi-doc (files / locations) |
 |---|---|---|---|---|
-| M3 semantic | 0.938 (30/32) | 0.750 (24/32) | 0.876 | 0.875 / 0.375 |
+| M3 semantic | 0.909 (30/33) | 0.727 (24/33) | 0.849 | 0.875 / 0.375 |
 
 Answers (Gemini -> Groq -> Ollama; Gemini answered all 41; refusal threshold 0.66):
 
 | Coverage | Every fact | Citation validity | Correct refusal | False refusal | Latency med / p95 |
 |---|---|---|---|---|---|
-| 0.788 | 24/33 | 1.000 (42/42) | 1.000 (8/8) | 0.121 (4/33) | 0.8 s / 1.2 s |
+| 0.758 | 23/33 | 1.000 (42/42) | 1.000 (8/8) | 0.121 (4/33) | 0.8 s / 1.2 s |
 
 Groq alone: coverage 0.594, 6/8 refused correctly, 6/32 false refusals. Ollama phi3:mini alone:
 0.534, 4/8, 2/29 (3 questions failed), 13 s median. Citations valid in all three. Details and
@@ -109,7 +109,10 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - Closed M4: relabelled q41, added q51 (51 questions, 10 unanswerable), re-ran the answer eval (cached except q51). `gh workflow run` could not dispatch `eval.yml` from a branch (404, the file must exist on the default branch), so the owner chose merge first; PR #7 squash-merged, then the workflow passed on `main` with the repo secrets (Gemini 41/41, 0 cache hits: coverage 0.682, correct refusal 8/8, false refusal 5/33, citations 39/39; lower coverage than the cached local run is normal model variance).
 - Added `service.py`, `mcp_server.py`, `docs-index serve [--http]`, store meta table and read-only open, `.mcp.json`, README setup, ADR 0007, 81 new tests (contract tests through an in-process MCP client, HTTP token test).
 - Real test from Claude Code (`claude -p` with `.mcp.json`): a FastAPI background-tasks question and a DOCX one were answered with correct file and location; a `../../../etc/hosts` read was refused; an Elasticsearch question found nothing relevant. It exposed a misleading "score below 0.6 means not covered" in a tool description; fixed.
-- Left: PR review and merge, then M6.
+- Left: merge, then M6.
+
+### 2026-12-13: eval change (branch eval-bg-question)
+- Added dev question q52 ("How do I run code after returning a response?", background-tasks) after a manual Claude Desktop test ranked the page 4th or lower; removed easy lookup q04 to keep 51 questions and the other counts. q52 misses the top 5 (hit@5 0.909, 30/33) and the answer has no key fact (coverage 0.758): a case for hybrid search in M7. Details in the eval changelog.
 
 ### 2026-12-13: milestone 4, answers with citations (m4-answers)
 - Squash-merged PR #6; local main had diverged only by a commit already inside the squash, reset to origin.
