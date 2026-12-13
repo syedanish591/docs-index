@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import sqlite3
 import struct
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -79,6 +80,40 @@ class FastEmbedder:
 
     def embed_query(self, text: str) -> Vector:
         return _floats(next(iter(self._model.embed([self._prefix + text]))))
+
+
+class LazyEmbedder:
+    """Loads the real embedder on first use and shares it between threads.
+
+    The MCP server (searching) and the watcher (indexing) both need the model; this keeps one copy
+    in memory and lets the server answer its handshake before the model has loaded.
+    """
+
+    def __init__(self, name: str, factory: Callable[[], Embedder]) -> None:
+        self._name = name
+        self._factory = factory
+        self._inner: Embedder | None = None
+        self._lock = threading.Lock()
+
+    def _load(self) -> Embedder:
+        with self._lock:
+            if self._inner is None:
+                self._inner = self._factory()
+            return self._inner
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def dim(self) -> int:
+        return self._load().dim
+
+    def embed_documents(self, texts: Sequence[str]) -> list[Vector]:
+        return self._load().embed_documents(texts)
+
+    def embed_query(self, text: str) -> Vector:
+        return self._load().embed_query(text)
 
 
 def _floats(vector: Any) -> Vector:

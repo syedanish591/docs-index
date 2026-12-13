@@ -1,4 +1,4 @@
-.PHONY: install index serve app test eval tune-threshold docker lint typecheck fmt check
+.PHONY: sync-loop install index serve app test eval tune-threshold docker lint typecheck fmt check
 
 install:
 	uv sync
@@ -19,6 +19,9 @@ eval: index
 	uv run python -m eval.verify_questions
 	uv run python -m eval.run
 	uv run python -m eval.answers
+
+sync-loop:
+	scripts/flaky_check.sh 20
 
 tune-threshold: index
 	uv run python -m eval.tune_threshold

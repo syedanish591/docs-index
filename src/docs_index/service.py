@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -24,6 +25,7 @@ from docs_index.models import HEADING_SEPARATOR, DocumentType, Location, Status,
 from docs_index.parsers import Block, ParseError, parse
 from docs_index.search import Filters, ModelMismatchError, search
 from docs_index.store import Store
+from docs_index.sync import SyncSnapshot
 
 RESULT_CHARS = 8_000
 MAX_K = 20
@@ -113,6 +115,16 @@ class FailedDocument(BaseModel):
     error: str
 
 
+class SyncStatus(BaseModel):
+    watching: bool = Field(description="True while this server keeps the index in step itself.")
+    mode: str = Field(description="native (file events), poll (periodic scans) or off.")
+    queue_length: int = Field(description="Changed files waiting to be indexed, plus any running.")
+    initial_scan_done: bool
+    last_scan_at: str | None = Field(description="UTC time of the last full folder scan.")
+    scan_interval_seconds: float | None
+    last_error: str | None = None
+
+
 class IndexStatus(BaseModel):
     documents_by_status: dict[str, int]
     total_documents: int
@@ -123,6 +135,7 @@ class IndexStatus(BaseModel):
     chunk_settings: dict[str, int]
     schema_version: int
     failed_documents: list[FailedDocument]
+    sync: SyncStatus
 
 
 # -- input checks --------------------------------------------------------------------------
@@ -219,7 +232,9 @@ class DocsService:
         embedder_factory: Callable[[], Embedder],
         root: Path | None = None,
         result_chars: int = RESULT_CHARS,
+        live_status: Callable[[], SyncSnapshot] | None = None,
     ) -> None:
+        self._live_status = live_status
         self._db_path = db_path
         self._embedder_factory = embedder_factory
         self._root = root
@@ -432,6 +447,19 @@ class DocsService:
             version = store.version
         finally:
             store.close()
+        live = self._live_status() if self._live_status else None
+        sync = (
+            SyncStatus(**asdict(live))
+            if live
+            else SyncStatus(
+                watching=False,
+                mode="off",
+                queue_length=0,
+                initial_scan_done=False,
+                last_scan_at=meta.get("last_scan_at"),
+                scan_interval_seconds=None,
+            )
+        )
         settings = {
             key.removeprefix("chunk_"): int(value)
             for key, value in meta.items()
@@ -447,6 +475,7 @@ class DocsService:
             chunk_settings=settings,
             schema_version=version,
             failed_documents=failed,
+            sync=sync,
         )
 
 

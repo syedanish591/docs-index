@@ -202,8 +202,11 @@ def build_server(service: DocsService) -> MCPServer:
 
         Use this when results look empty or out of date, or to say how fresh the answers are. It
         returns document counts by status, the chunk count, when the index content last changed
-        (UTC), the embedding model, the chunk settings and up to 10 failed files with the reason.
-        It takes no arguments and reads only the index.
+        (UTC), the embedding model, the chunk settings, up to 10 failed files with the reason, and
+        a `sync` block: whether this server is watching the folder, the number of changed files
+        still waiting to be indexed (`queue_length`; a non-zero value means search results may not
+        include the newest edits yet) and the time of the last full scan. It takes no arguments
+        and reads only the index.
         """
         return service.index_status()
 
