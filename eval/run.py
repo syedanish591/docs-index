@@ -76,6 +76,13 @@ HISTORY = [
     "| 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) "
     "| Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by "
     "`eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |",
+    '| 2026-12-13 | q52 added ("How do I run code after returning a response?", howto, '
+    "`fastapi/tutorial/background-tasks.md`, location `Background Tasks`, not a paraphrase); "
+    "q04 (password hashing algorithm, an easy direct lookup) removed | q52 was added because "
+    "semantic-only search ranked this page 4th or lower in a manual test through Claude Desktop, "
+    "so it is a real case the dev set did not cover. q04 is replaced so the totals stay balanced "
+    "(51 questions, 10 unanswerable, 10 multi-document, 10 held out; dev 41: 33 answerable, "
+    "8 unanswerable). Scores before and after are not comparable. |",
 ]
 
 
