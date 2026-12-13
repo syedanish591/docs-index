@@ -7,7 +7,7 @@ index:
 	uv run docs-index index corpus/ --db .docs-index/index.db
 
 serve:
-	@echo "not implemented until milestone 5" >&2; exit 1
+	uv run docs-index serve --db .docs-index/index.db
 
 app:
 	@echo "not implemented until milestone 9" >&2; exit 1

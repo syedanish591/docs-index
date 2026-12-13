@@ -54,4 +54,9 @@ class Settings(BaseSettings):
     groq_min_interval_seconds: float = Field(default=20.0, ge=0)
     ollama_min_interval_seconds: float = Field(default=0.0, ge=0)
 
+    # Bearer token for the HTTP transport; blank counts as unset. At least 16 characters.
+    mcp_token: SecretStr | None = None
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = Field(default=8765, ge=1, le=65535)
+
     refusal_threshold: float = Field(default=DEFAULT_REFUSAL_THRESHOLD, ge=-1, le=1)
