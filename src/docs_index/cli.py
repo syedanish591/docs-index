@@ -77,6 +77,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ask.add_argument("--cache", action="store_true", help=f"cache LLM replies in {LLM_CACHE}")
     ask.add_argument("-v", "--verbose", action="store_true", help="log which provider answered")
+    serve = commands.add_parser(
+        "serve",
+        help="serve the index to MCP clients (stdio by default, --http for Streamable HTTP)",
+    )
+    serve.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"default: {DEFAULT_DB}")
+    serve.add_argument(
+        "--root", type=Path, help="the indexed folder (default: the one recorded in the index)"
+    )
+    serve.add_argument(
+        "--model", default=DEFAULT_MODEL, help=f"embedding model, default {DEFAULT_MODEL}"
+    )
+    serve.add_argument("--http", action="store_true", help="Streamable HTTP; needs MCP_TOKEN")
+    serve.add_argument("--host", help="HTTP bind address (default 127.0.0.1, or MCP_HOST)")
+    serve.add_argument("--port", type=int, help="HTTP port (default 8765, or MCP_PORT)")
     return parser
 
 
@@ -125,6 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _search(args)
     if args.command == "ask":
         return _ask(args)
+    if args.command == "serve":
+        return _serve(args)
     if args.command != "index":
         parser.print_help()
         return 0
@@ -179,6 +195,50 @@ def _search(args: argparse.Namespace) -> int:
     finally:
         store.close()
     print(format_hits(hits, args.full))
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    # Imported here so the other commands do not pay for the MCP SDK.
+    import threading
+
+    from docs_index.mcp_server import (
+        MissingTokenError,
+        build_server,
+        require_token,
+        serve_http,
+        serve_stdio,
+    )
+    from docs_index.service import DocsService
+
+    settings = Settings()
+    token = ""
+    if args.http:
+        try:
+            token = require_token(
+                settings.mcp_token.get_secret_value() if settings.mcp_token else None
+            )
+        except MissingTokenError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    if not args.db.is_file():
+        print(
+            f"error: no index at {args.db}; run `docs-index index <folder>` first", file=sys.stderr
+        )
+        return 2
+    if args.root is not None and not args.root.is_dir():
+        print(f"error: {args.root} is not a folder", file=sys.stderr)
+        return 2
+    model, model_dir = args.model, DEFAULT_MODEL_DIR
+    service = DocsService(args.db, lambda: FastEmbedder(model, model_dir), args.root)
+    # stdout belongs to the protocol on stdio: log to stderr only.
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    threading.Thread(target=service.warm_up, daemon=True).start()
+    server = build_server(service)
+    if args.http:
+        serve_http(server, token, args.host or settings.mcp_host, args.port or settings.mcp_port)
+    else:
+        serve_stdio(server)
     return 0
 
 

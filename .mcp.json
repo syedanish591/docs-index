@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "docs-index": {
+      "command": "uv",
+      "args": ["run", "--quiet", "docs-index", "serve", "--db", ".docs-index/index.db"]
+    }
+  }
+}

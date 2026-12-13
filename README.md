@@ -3,7 +3,7 @@
 A local-first RAG system: it indexes a folder of documents, keeps the index in sync as files
 change, and serves hybrid search with page-level citations over MCP.
 
-Status: milestone 4 (answers with citations). See `docs/adr/` for the design decisions and
+Status: milestone 5 (MCP server). See `docs/adr/` for the design decisions and
 `PROGRESS.md` for where the project stands.
 
 ## Development
@@ -30,6 +30,58 @@ The answer comes with sources (file, page or heading, and a link), or the exact 
 `-v` logs which one answered, and `--cache` keeps replies so repeats are free. Retrieved text is
 treated as untrusted quoted material, and a citation the model was not shown is dropped. The
 design is in [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md).
+
+## Use it from an MCP client
+
+`docs-index serve` is a read-only [MCP](https://modelcontextprotocol.io) server over the index
+(`make index` first). Five tools, none of which can write, delete, run commands or fetch URLs:
+
+| Tool | Use it to |
+|---|---|
+| `search_documents(query, k<=20, path_prefix?, type?)` | find the best passages, with file, location and score |
+| `read_page(file, location)` | read a page or section fresh from the file on disk; `stale` says if the file changed since indexing |
+| `list_documents(path_prefix?, limit)` | see what is indexed and each file's status |
+| `get_outline(file)` | list a document's headings, pages or sheets (locations for `read_page`) |
+| `index_status()` | document counts by status, last change, embedding model, chunk settings |
+
+Output is capped at about 8,000 characters (a `truncated` flag says when something was cut), file
+paths cannot leave the indexed folder, and everything taken from a document is marked
+`untrusted_content`. Design and reasons: [ADR 0007](docs/adr/0007-mcp-tool-design.md).
+
+**Claude Code.** The repository's `.mcp.json` registers the server for this project. Run
+`make index`, start `claude` in the repository, approve the `docs-index` server when asked, and
+ask about the documents. `claude mcp list` shows its state.
+
+**Claude Desktop.** Run `make index` once, then open Settings > Developer > Edit Config (the file
+is `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS) and add:
+
+```json
+{
+  "mcpServers": {
+    "docs-index": {
+      "command": "/opt/homebrew/bin/uv",
+      "args": [
+        "run", "--quiet",
+        "--directory", "/Users/syeddanish/Projects/docs-index",
+        "docs-index", "serve", "--db", ".docs-index/index.db"
+      ]
+    }
+  }
+}
+```
+
+Quit and reopen Claude Desktop; the tools appear under the connectors menu. The full path to `uv`
+(`which uv`) is needed because the app does not use your shell's `PATH`; `--directory` makes the
+relative index and model paths resolve against this repository. The first search loads the
+embedding model, which takes a few seconds (and a one-off download if `.docs-index/models` is
+empty).
+
+**Streamable HTTP.** `MCP_TOKEN=$(openssl rand -hex 32) uv run docs-index serve --http` listens on
+`127.0.0.1:8765/mcp`. It refuses to start without a token of at least 16 characters (set it in
+the environment or `.env`) and rejects any request without `Authorization: Bearer <token>`. To
+use it from Claude Code: `claude mcp add --transport http docs-index http://127.0.0.1:8765/mcp
+--header "Authorization: Bearer <token>"`. `--host` can bind another address; put TLS in front
+of it if you do.
 
 ## Demo corpus and evaluation
 
