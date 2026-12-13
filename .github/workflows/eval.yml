@@ -18,7 +18,7 @@ concurrency:
 jobs:
   answers:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -38,9 +38,9 @@ jobs:
         run: |
           test -n "$GEMINI_API_KEY" || { echo "::error::GEMINI_API_KEY secret is not set"; exit 1; }
       - run: uv run docs-index index corpus/ --db .docs-index/index.db
-      # --no-cache: a nightly run must ask the models again. The exit code is 3 when any citation
-      # is invalid and 1 when every provider failed for some question.
-      - run: uv run python -m eval.answers --no-cache
+      # --runs 2 asks the models again each time (no cache) and reports mean and spread. The
+      # exit code is 3 when any citation is invalid and 1 when every provider failed.
+      - run: uv run python -m eval.answers --runs 2
       - uses: actions/upload-artifact@v7
         if: always()
         with:
