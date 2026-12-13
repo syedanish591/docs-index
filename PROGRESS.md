@@ -7,10 +7,11 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 4 (answers with citations) is complete on branch `m4-answers`; PR
-  [#7](https://github.com/syedanish591/docs-index/pull/7) is open and not merged. PR #6 (milestone 3) was squash-merged first.
-- **Next concrete step:** after the PR is merged, branch `m5-mcp` from `main` and start milestone 5
-  (MCP server: search_documents, read_page, list_documents, get_outline, index_status; read-only).
+- **Milestone:** 5 (MCP server) is complete on branch `m5-mcp`; PR "Milestone 5: MCP server" is
+  open and not merged. Milestone 4 was squash-merged as PR
+  [#7](https://github.com/syedanish591/docs-index/pull/7) (q41 relabelled, see the eval changelog).
+- **Next concrete step:** after the PR is merged, branch `m6-sync` from `main` and start milestone 6
+  (folder sync: watch the folder, re-index changed files, remove deleted ones).
 - **Owner decisions needed:** none.
 - **Blockers:** none.
 
@@ -22,8 +23,8 @@ Last updated: 2026-12-13
 | 1 | Demo corpus + evaluation set | done | [#2](https://github.com/syedanish591/docs-index/pull/2) | 2026-12-13 |
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
 | 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
-| 4 | Answers (LLM providers) | in review | [#7](https://github.com/syedanish591/docs-index/pull/7) (open, not merged) | 2026-12-13 |
-| 5 | MCP server | not started | | |
+| 4 | Answers (LLM providers) | done | [#7](https://github.com/syedanish591/docs-index/pull/7) | 2026-12-13 |
+| 5 | MCP server | in review | PR "Milestone 5: MCP server" (open, not merged) | 2026-12-13 |
 | 6 | Folder sync | not started | | |
 | 7 | Hybrid search + rerank | not started | | |
 | 8 | Security + logging | not started | | |
@@ -77,11 +78,13 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - Citations are validated against the chunks the model was shown; none valid means "Not found in the documents."; refusal = score floor 0.66 (dev-tuned) + model found=false: ADR 0006
 - Real-LLM eval runs locally and in the nightly/manual `Answer evaluation` workflow, never on PRs: [PR #7](https://github.com/syedanish591/docs-index/pull/7)
 - Held-out results go to `eval/results-heldout.md` (append-only), location-level metric added: [PR #7](https://github.com/syedanish591/docs-index/pull/7)
+- MCP: `mcp` 2.3 (`MCPServer`, the renamed FastMCP), service layer without MCP types, five read-only tools, 8,000-char cap, paths confined to the indexed root, bearer token required for HTTP: [ADR 0007](docs/adr/0007-mcp-tool-design.md)
+- `meta` table (migration 4); a run that changes nothing still writes nothing, so `last_indexed_at` means "content last changed": ADR 0007
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
 
-- `make serve`, `app`, `docker` are stubs that exit 1. The quota-exhausted path (long Retry-After) is unit-tested only.
+- `make app` and `make docker` are stubs that exit 1. The quota-exhausted path (long Retry-After) is unit-tested only.
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
@@ -101,6 +104,12 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-13: milestone 5, MCP server (m5-mcp)
+- Closed M4: relabelled q41, added q51 (51 questions, 10 unanswerable), re-ran the answer eval (cached except q51). `gh workflow run` could not dispatch `eval.yml` from a branch (404, the file must exist on the default branch), so the owner chose merge first; PR #7 squash-merged, then the workflow passed on `main` with the repo secrets (Gemini 41/41, 0 cache hits: coverage 0.682, correct refusal 8/8, false refusal 5/33, citations 39/39; lower coverage than the cached local run is normal model variance).
+- Added `service.py`, `mcp_server.py`, `docs-index serve [--http]`, store meta table and read-only open, `.mcp.json`, README setup, ADR 0007, 81 new tests (contract tests through an in-process MCP client, HTTP token test).
+- Real test from Claude Code (`claude -p` with `.mcp.json`): a FastAPI background-tasks question and a DOCX one were answered with correct file and location; a `../../../etc/hosts` read was refused; an Elasticsearch question found nothing relevant. It exposed a misleading "score below 0.6 means not covered" in a tool description; fixed.
+- Left: PR review and merge, then M6.
 
 ### 2026-12-13: milestone 4, answers with citations (m4-answers)
 - Squash-merged PR #6; local main had diverged only by a commit already inside the squash, reset to origin.
