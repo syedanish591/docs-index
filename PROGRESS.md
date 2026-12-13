@@ -7,7 +7,7 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 5 (MCP server) is complete on branch `m5-mcp`; PR "Milestone 5: MCP server" is
+- **Milestone:** 5 (MCP server) is complete on branch `m5-mcp`; PR [#8](https://github.com/syedanish591/docs-index/pull/8) is
   open and not merged. Milestone 4 was squash-merged as PR
   [#7](https://github.com/syedanish591/docs-index/pull/7) (q41 relabelled, see the eval changelog).
 - **Next concrete step:** after the PR is merged, branch `m6-sync` from `main` and start milestone 6
@@ -24,7 +24,7 @@ Last updated: 2026-12-13
 | 2 | Parsing + storage | done | [#4](https://github.com/syedanish591/docs-index/pull/4), follow-up in M2 session log | 2026-12-13 |
 | 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
 | 4 | Answers (LLM providers) | done | [#7](https://github.com/syedanish591/docs-index/pull/7) | 2026-12-13 |
-| 5 | MCP server | in review | PR "Milestone 5: MCP server" (open, not merged) | 2026-12-13 |
+| 5 | MCP server | in review | [#8](https://github.com/syedanish591/docs-index/pull/8) (open, not merged) | 2026-12-13 |
 | 6 | Folder sync | not started | | |
 | 7 | Hybrid search + rerank | not started | | |
 | 8 | Security + logging | not started | | |
