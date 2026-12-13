@@ -40,8 +40,12 @@ text; a renamed heading changes the vector but not the chunk id.
 
 **A watcher that only takes notes.** `watchdog` events call `Syncer.submit`, which resolves the
 path, drops anything outside the folder, temp or editor files (`~$*`, `.#*`, `*.swp`, `*.tmp`,
-`*.part`, `*.crdownload`, `.DS_Store`, `4913`, `*~`), and unsupported extensions, then records a
-due time (`debounce`, default 1 s after the last event for the path). Nothing else happens on the
+`*.part`, `*.crdownload`, `.DS_Store`, `4913`, `*~`), and unsupported extensions, then records the
+path and pushes the due time of every waiting path to `debounce` (default 1 s) after this event:
+the debounce is a quiet period for the whole burst, capped at 10 s. Per-path timers failed on Linux
+CI: inotify delivers a rename's two paths a few microseconds apart, the worker woke between them,
+and the rename was indexed as a delete plus a new file (a test that staggers the two submits
+reproduces it). Nothing else happens on the
 observer thread. The worker thread owns the SQLite connection and the embedder wrapper, so there is
 exactly one writer; the MCP server reads through short read-only connections (WAL, so readers and
 the writer do not block each other). Events under `includes/` or for `.docsindexignore` request a

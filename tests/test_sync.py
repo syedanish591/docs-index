@@ -156,6 +156,28 @@ def test_renaming_a_file_keeps_its_chunks_and_vectors(harness: Harness, running:
     )
 
 
+def test_the_two_halves_of_a_rename_arrive_apart_and_are_still_one_batch(
+    harness: Harness,
+) -> None:
+    """Linux delivers a rename's two paths a hair apart; the quiet period must join them."""
+    harness.write("before.md", "# Before\n\nThe manatee drifts in the warm shallows.\n")
+    options = SyncOptions(debounce=0.3, stable_interval=0.05, scan_interval=3600, poll=True)
+    syncer = Syncer(harness.folder, harness.db, DEFAULT_CONFIG, lambda: harness.embedder, options)
+    syncer.start()
+    try:
+        assert syncer.wait_idle(30)
+        embedded = len(harness.embedder.document_texts)
+        (harness.folder / "before.md").rename(harness.folder / "after.md")
+        syncer.submit(str(harness.folder / "before.md"))
+        time.sleep(0.15)  # half the debounce: the second path is not due yet when the first is
+        syncer.submit(str(harness.folder / "after.md"))
+        wait_for("renamed", lambda: set(harness.docs()) == {"after.md"})
+        assert len(harness.embedder.document_texts) == embedded
+        assert sum(r.renamed for r in syncer.reports) == 1
+    finally:
+        syncer.stop()
+
+
 def test_moving_a_folder_renames_every_file_in_it(harness: Harness, running: Syncer) -> None:
     harness.write("sub/one.md", "# One\n\nFirst page about walruses on the ice.\n")
     harness.write("sub/two.md", "# Two\n\nSecond page about penguins in the wind.\n")

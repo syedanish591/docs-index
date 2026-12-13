@@ -4,8 +4,9 @@
 only *noted* (a path and a due time); the worker thread does everything else, so a burst of events
 costs nothing and the observer thread never touches SQLite. The worker:
 
-* waits ``debounce`` seconds after the last event for a path, then waits until the file's size and
-  mtime stop changing (a copy or download in progress), then indexes the batch with
+* waits ``debounce`` seconds after the last event *anywhere* (the burst is quiet), so the two halves
+  of a rename, or all the files of a moved folder, land in one batch; then waits until the files'
+  size and mtime stop changing (a copy or download in progress), then indexes the batch with
   ``index_folder(only=...)``, which detects renames and re-embeds only changed chunks;
 * retries a batch that raised (a locked database, a vanished file) with exponential backoff, and
   retries a file that failed to parse a few times, in case it was caught half-written;
@@ -63,6 +64,7 @@ class SyncOptions:
     scan_interval: float = 600.0  # full reconciliation scan
     poll: bool = False  # no watchdog: rely on scans every ``scan_interval``
     max_attempts: int = 5  # for a batch that raised
+    max_batch_wait: float = 10.0  # a never-ending burst is cut after this long
     parse_retries: int = 3  # for a file that failed to parse (maybe half-written)
     backoff: float = 1.0  # first retry delay; doubles each time, capped at 60 s
 
@@ -84,6 +86,7 @@ class _Item:
     first_seen: float
     signature: tuple[int, int] | None = None
     attempts: int = 0
+    fresh: bool = True  # False for a scheduled retry, whose due time is its own backoff
 
 
 @dataclass
@@ -208,6 +211,11 @@ class Syncer:
             self._pending[relative] = _Item(
                 now + self._options.debounce, earlier.first_seen if earlier else now
             )
+            # The debounce is a quiet period for the whole burst, not per path: events that belong
+            # together (a rename's two paths, a moved folder) must be indexed in one batch.
+            for item in self._pending.values():
+                if item.fresh and now - item.first_seen < self._options.max_batch_wait:
+                    item.due = max(item.due, now + self._options.debounce)
             self._cond.notify_all()
 
     # -- the worker ------------------------------------------------------------------------
@@ -335,7 +343,7 @@ class Syncer:
                     log.error("giving up on %s until the next full scan", path)
                     continue
                 delay = min(self._options.backoff * 2 ** (item.attempts - 1), 60.0)
-                item.due, item.signature = now + delay, None
+                item.due, item.signature, item.fresh = now + delay, None, False
                 self._pending.setdefault(path, item)
             self._cond.notify_all()
 
@@ -353,7 +361,7 @@ class Syncer:
                     continue
                 self._failed_parse[path] = tries + 1
                 delay = min(self._options.backoff * 2**tries, 60.0)
-                self._pending.setdefault(path, _Item(now + delay, now))
+                self._pending.setdefault(path, _Item(now + delay, now, fresh=False))
             self._cond.notify_all()
 
     def _record_error(self, message: str) -> None:
