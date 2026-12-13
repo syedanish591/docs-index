@@ -8,6 +8,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastembed>=0.9.1",
     "httpx>=0.29.0",
+    "mcp>=2.3.0,<3",
     "openpyxl>=3.1.5",
     "pathspec>=1.1.1",
     "pydantic>=2.14.4",

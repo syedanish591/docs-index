@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import sys
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pathspec import GitIgnoreSpec
@@ -77,7 +78,7 @@ def discover(root: Path) -> tuple[list[tuple[str, Path]], int]:
     return found, skipped
 
 
-class _Includes:
+class Includes:
     """Reads include files from ``<folder>/includes/`` and remembers their hashes."""
 
     def __init__(self, root: Path) -> None:
@@ -124,13 +125,31 @@ def index_folder(
     root = root.resolve()
     files, report.skipped = discover(root)
     known = store.documents()
-    includes = _Includes(root)
+    includes = Includes(root)
     for relative, path in files:
         _index_file(relative, path, known.get(relative), store, report, config, includes, embedder)
     for gone in sorted(set(known) - {relative for relative, _ in files}):
         store.delete_document(gone)
         report.removed += 1
+    # A run that finds nothing to do writes nothing (tests check this), so the timestamp means
+    # "when the index content last changed". Facts are also written when the folder moved.
+    facts = index_facts(root, config)
+    changed = report.new or report.updated or report.removed or report.failed
+    if changed or store.meta().get("root") != facts["root"]:
+        store.set_meta(facts)
     return report
+
+
+def index_facts(root: Path, config: ChunkConfig) -> dict[str, str]:
+    """What the server reports about the index: where it came from and how it was chunked."""
+    return {
+        "root": str(root),
+        "last_indexed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "chunk_target_tokens": str(config.target_tokens),
+        "chunk_max_tokens": str(config.max_tokens),
+        "chunk_overlap_tokens": str(config.overlap_tokens),
+        "chunk_min_chars": str(config.min_chars),
+    }
 
 
 def _index_file(
@@ -140,7 +159,7 @@ def _index_file(
     store: Store,
     report: IndexReport,
     config: ChunkConfig,
-    includes: _Includes,
+    includes: Includes,
     embedder: Embedder | None,
 ) -> None:
     kind = SUFFIXES[path.suffix.lower()]

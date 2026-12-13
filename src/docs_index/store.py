@@ -62,6 +62,8 @@ MIGRATIONS: tuple[str, ...] = (
         embedding FLOAT[{VECTOR_DIM}] distance_metric=cosine
     );
     """,
+    # Facts about the index as a whole: root folder, last run time, chunk settings.
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
 )
 
 HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
@@ -69,6 +71,10 @@ HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
 
 class SchemaTooNew(Exception):
     """The database was written by a newer version of docs-index."""
+
+
+class SchemaMismatch(Exception):
+    """A read-only open found a schema that is not the one this program expects."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +119,31 @@ class Store:
         connection.execute("PRAGMA busy_timeout = 5000")
         store = cls(connection)
         store.migrate()
+        return store
+
+    @classmethod
+    def open_readonly(cls, path: Path | str) -> Store:
+        """Open an existing, up-to-date index without any way to write to it (for the server)."""
+        file = Path(path)
+        if not file.is_file():
+            raise FileNotFoundError(f"no index at {file}")
+        connection = sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.enable_load_extension(True)
+            sqlite_vec.load(connection)
+            connection.enable_load_extension(False)
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 5000")
+            store = cls(connection)
+            if store.version != len(MIGRATIONS):
+                raise SchemaMismatch(
+                    f"the index has schema v{store.version}, this program needs "
+                    f"v{len(MIGRATIONS)}; run `docs-index index` to upgrade it"
+                )
+        except BaseException:
+            connection.close()
+            raise
         return store
 
     def close(self) -> None:
@@ -186,6 +217,14 @@ class Store:
                 self._delete_chunks(int(row[0]))
             self._db.execute("DELETE FROM documents WHERE path = ?", (path,))
 
+    def set_meta(self, values: dict[str, str]) -> None:
+        with self._transaction():
+            self._db.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                sorted(values.items()),
+            )
+
     def _delete_chunks(self, document_id: int) -> None:
         """Remove a document's vectors, then its chunks (vec0 has no foreign keys)."""
         self._db.execute(
@@ -235,6 +274,24 @@ class Store:
             params = (path,)
         rows = self._db.execute(query + " ORDER BY d.path, c.ordinal", params).fetchall()
         return [_chunk(row) for row in rows]
+
+    def meta(self) -> dict[str, str]:
+        return {str(k): str(v) for k, v in self._db.execute("SELECT key, value FROM meta")}
+
+    def status_counts(self) -> dict[str, int]:
+        """Documents per status; every status is present, with 0 when none."""
+        counts = {status.value: 0 for status in Status}
+        for status, count in self._db.execute("SELECT status, count(*) FROM documents GROUP BY 1"):
+            counts[str(status)] = int(count)
+        return counts
+
+    def chunk_counts(self) -> dict[str, int]:
+        """Document path -> number of chunks (documents without chunks are absent)."""
+        rows = self._db.execute(
+            "SELECT d.path, count(*) FROM chunks c JOIN documents d ON d.id = c.document_id"
+            " GROUP BY d.path"
+        )
+        return {str(path): int(count) for path, count in rows}
 
     def vector_models(self) -> dict[str, int]:
         """Model name -> number of stored vectors."""
