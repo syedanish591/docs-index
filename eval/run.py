@@ -3,36 +3,45 @@
 Metrics (over the dev questions; held-out ones only with --include-held-out):
 
 * hit rate @5       answerable questions with an expected file among the top 5 hits
+* location hit @5   answerable questions where a top-5 hit is in an expected file *and* at the
+                    expected location (see ``location_matches``); stricter than the file-level rate
 * MRR               mean reciprocal rank of the first expected file within the top 10 hits
 * multi-doc @5      multi-document questions with every expected file among the top 5 hits
 * citation validity top-5 citations whose file exists and whose location resolves inside it
 * correct refusal   unanswerable questions where the system abstained or returned nothing
 
     uv run python -m eval.run                          # semantic search, writes eval/results.md
+    uv run python -m eval.run --include-held-out       # also appends to eval/results-heldout.md
     uv run python -m eval.run --bm25                   # the keyword baseline instead
     uv run python -m eval.run --search pkg.mod:func    # evaluate your own search function
 
 A search function has the signature ``(query: str, k: int) -> SearchResult``.
-Never tune against the held-out questions: they are for a final check only.
+Never tune against the held-out questions: they are for a final check only. Their scores go to
+eval/results-heldout.md, which is only ever appended to, so a normal run cannot overwrite them.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import importlib
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from eval.corpus import location_exists
+from eval.corpus import SEPARATOR, location_exists, normalise
 from eval.questions import Question, load_questions
 from eval.run_types import SearchFn, SearchResult
 from eval.verify_questions import DEFAULT_CORPUS, DEFAULT_QUESTIONS, ROOT
 
+_PARAGRAPH_SUFFIX = re.compile(r"(?: > )?¶\d+$")
 K_HIT = 5
 K_MRR = 10
 DEFAULT_OUT = ROOT / "eval" / "results.md"
+DEFAULT_HELDOUT_OUT = ROOT / "eval" / "results-heldout.md"
+HELDOUT_TITLE = "# Held-out results"
 DEFAULT_DB = ROOT / ".docs-index" / "index.db"
 COMPARISON = ROOT / "eval" / "comparison.md"
 
@@ -51,6 +60,22 @@ HISTORY = [
     "| 0.773 | 1.000 (200/200) |",
     "| M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) "
     "| 0.876 | 1.000 (200/200) |",
+    "",
+    "### Eval changelog",
+    "",
+    "Changes to `eval/questions.jsonl` after milestone 1. Scores before and after a change are",
+    "not comparable question for question.",
+    "",
+    "| Date | Change | Reason |",
+    "|---|---|---|",
+    "| 2026-12-13 | q41 (email notifications) relabelled from unanswerable to answerable "
+    "(howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, key fact "
+    "`BackgroundTasks`) | The background-tasks page's opening example is sending an email "
+    "notification after the response, so the corpus does answer it. The old ABSENT terms "
+    "were too narrow. Found by reading the answers in M4 (ADR 0006). |",
+    "| 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) "
+    "| Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by "
+    "`eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |",
 ]
 
 
@@ -60,9 +85,11 @@ class Report:
     questions: int = 0
     answerable: int = 0
     hits: int = 0
+    location_hits: int = 0
     reciprocal_rank_sum: float = 0.0
     multi_doc: int = 0
     multi_doc_complete: int = 0
+    multi_doc_location_complete: int = 0
     citations: int = 0
     valid_citations: int = 0
     unanswerable: int = 0
@@ -71,11 +98,20 @@ class Report:
     by_type: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
     by_style: dict[str, tuple[int, int]] = field(default_factory=lambda: {})
     missed: list[str] = field(default_factory=lambda: [])
+    location_missed: list[str] = field(default_factory=lambda: [])
     wrongly_answered: list[str] = field(default_factory=lambda: [])
 
     @property
     def hit_rate(self) -> float:
         return _ratio(self.hits, self.answerable)
+
+    @property
+    def location_hit_rate(self) -> float:
+        return _ratio(self.location_hits, self.answerable)
+
+    @property
+    def multi_doc_location_rate(self) -> float:
+        return _ratio(self.multi_doc_location_complete, self.multi_doc)
 
     @property
     def mrr(self) -> float:
@@ -110,6 +146,38 @@ def first_expected_rank(result: SearchResult, expected: Sequence[str], k: int) -
     return None
 
 
+def location_matches(file: str, hit_location: str, expected_location: str) -> bool:
+    """Does a hit's location point at the expected one?
+
+    Markdown: the same heading path, or a section nested inside it (a chunk under a subheading of
+    the expected section still answers from that section). PDF: the same page. DOCX: the same
+    heading path; the paragraph number is ignored because a chunk spans several paragraphs and
+    cites only its first.
+    """
+    if file.endswith(".docx"):
+        hit_location = _without_paragraph(hit_location)
+        expected_location = _without_paragraph(expected_location)
+    hit, expected = normalise(hit_location), normalise(expected_location)
+    return bool(hit) and (hit == expected or hit.startswith(expected + SEPARATOR))
+
+
+def _without_paragraph(location: str) -> str:
+    return _PARAGRAPH_SUFFIX.sub("", location)
+
+
+def hits_at_expected_locations(
+    result: SearchResult, expected: Sequence[tuple[str, str]], k: int
+) -> list[bool]:
+    """For each expected (file, location), is some top-k hit at that file and location?"""
+    return [
+        any(
+            hit.file == file and location_matches(file, hit.location, location)
+            for hit in result.hits[:k]
+        )
+        for file, location in expected
+    ]
+
+
 def citation_is_valid(corpus: Path, file: str, location: str) -> bool:
     """A citation is valid when the file exists and the location resolves inside it."""
     path = corpus / file
@@ -138,6 +206,15 @@ def evaluate(
             continue
         report.answerable += 1
         report.false_refusals += refused
+        located = hits_at_expected_locations(
+            result,
+            list(zip(question.expected_files, question.expected_location, strict=True)),
+            K_HIT,
+        )
+        if any(located):
+            report.location_hits += 1
+        else:
+            report.location_missed.append(question.id)
         rank_5 = first_expected_rank(result, question.expected_files, K_HIT)
         rank_10 = first_expected_rank(result, question.expected_files, K_MRR)
         style = "paraphrase (plain wording)" if question.paraphrase else "direct (source wording)"
@@ -155,6 +232,7 @@ def evaluate(
             report.multi_doc += 1
             top = {hit.file for hit in result.hits[:K_HIT]}
             report.multi_doc_complete += set(question.expected_files) <= top
+            report.multi_doc_location_complete += all(located)
     report.by_type = {kind: (counts[0], counts[1]) for kind, counts in sorted(by_type.items())}
     report.by_style = {kind: (counts[0], counts[1]) for kind, counts in sorted(by_style.items())}
     return report
@@ -166,9 +244,17 @@ def _pct(numerator: float, denominator: int) -> str:
 
 def render_table(report: Report) -> str:
     rows = [
-        ("Hit rate @5", _pct(report.hits, report.answerable)),
+        ("Hit rate @5 (correct file)", _pct(report.hits, report.answerable)),
+        (
+            "Location hit @5 (correct file and page/section)",
+            _pct(report.location_hits, report.answerable),
+        ),
         ("MRR @10", f"{report.mrr:.3f} (over {report.answerable} answerable)"),
         ("Multi-document, all files in top 5", _pct(report.multi_doc_complete, report.multi_doc)),
+        (
+            "Multi-document, all locations in top 5",
+            _pct(report.multi_doc_location_complete, report.multi_doc),
+        ),
         ("Citation validity", _pct(report.valid_citations, report.citations)),
         ("Correct refusal rate", _pct(report.correct_refusals, report.unanswerable)),
         ("False refusal rate (answerable)", _pct(report.false_refusals, report.answerable)),
@@ -183,13 +269,22 @@ def render_table(report: Report) -> str:
     ]
     if report.missed:
         lines += ["", f"Missed (no expected file in top {K_HIT}): {', '.join(report.missed)}"]
+    if report.location_missed:
+        lines += [
+            "",
+            f"Location missed (no hit at an expected page/section in top {K_HIT}): "
+            f"{', '.join(report.location_missed)}",
+        ]
     if report.wrongly_answered:
         lines += ["", f"Answered but should refuse: {', '.join(report.wrongly_answered)}"]
     return "\n".join(lines)
 
 
 def render_markdown(
-    dev: Report, held_out: Report | None, corpus: Path, comparison: str | None = None
+    dev: Report,
+    corpus: Path,
+    comparison: str | None = None,
+    answers: str | None = None,
 ) -> str:
     documents = sum(1 for p in corpus.rglob("*") if p.suffix in {".md", ".pdf", ".docx"})
     parts = [
@@ -204,25 +299,13 @@ def render_markdown(
         "",
         render_table(dev),
         "",
+        "## Held-out questions",
+        "",
+        "Never scored by this file. They are a final check, must not be used for tuning, and "
+        "their results live in `eval/results-heldout.md` (append-only; written only with "
+        "`--include-held-out`).",
+        "",
     ]
-    if held_out is None:
-        parts += [
-            "## Held-out questions",
-            "",
-            "Not evaluated in this run. They are reserved for a final check and must never be "
-            "used for tuning (`--include-held-out` to score them).",
-            "",
-        ]
-    else:
-        parts += [
-            f"## Held-out questions ({held_out.questions}: {held_out.answerable} answerable, "
-            f"{held_out.unanswerable} unanswerable)",
-            "",
-            "Final check only. Do not tune against these.",
-            "",
-            render_table(held_out),
-            "",
-        ]
     if comparison:
         parts += [
             "## Model and chunk-setting comparison (dev questions only)",
@@ -247,7 +330,45 @@ def render_markdown(
         *HISTORY,
         "",
     ]
+    if answers:
+        parts += [ANSWERS_START, answers.strip(), ANSWERS_END, ""]
     return "\n".join(parts)
+
+
+ANSWERS_START = "<!-- answers:start -->"
+ANSWERS_END = "<!-- answers:end -->"
+
+
+def extract_answers_section(text: str) -> str | None:
+    """The answer-evaluation block written by ``eval.answers``, so a retrieval run keeps it."""
+    start, end = text.find(ANSWERS_START), text.find(ANSWERS_END)
+    if start < 0 or end < start:
+        return None
+    return text[start + len(ANSWERS_START) : end].strip()
+
+
+def render_heldout_run(report: Report, corpus: Path) -> str:
+    """One held-out run as a Markdown section (newest runs go on top of the file)."""
+    today = datetime.date.today().isoformat()
+    return "\n".join(
+        [
+            f"## {today}: {report.label}",
+            "",
+            f"{report.questions} questions ({report.answerable} answerable, "
+            f"{report.unanswerable} unanswerable) over `{corpus.name}/`. Final check only; do not "
+            "tune against these.",
+            "",
+            render_table(report),
+            "",
+        ]
+    )
+
+
+def append_heldout(path: Path, section: str) -> None:
+    """Add a run under the title and keep every earlier run: results are never overwritten."""
+    previous = path.read_text(encoding="utf-8") if path.exists() else ""
+    body = previous.removeprefix(HELDOUT_TITLE).lstrip("\n") if previous else ""
+    path.write_text(f"{HELDOUT_TITLE}\n\n{section}\n{body}".rstrip("\n") + "\n", encoding="utf-8")
 
 
 def load_search(spec: str) -> SearchFn:
@@ -272,7 +393,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    parser.add_argument("--include-held-out", action="store_true", help="also score held-out")
+    parser.add_argument(
+        "--include-held-out",
+        action="store_true",
+        help="also score held-out and append the run to --heldout-out (never to --out)",
+    )
+    parser.add_argument("--heldout-out", type=Path, default=DEFAULT_HELDOUT_OUT)
     args = parser.parse_args(argv)
 
     if args.search:
@@ -293,18 +419,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     questions = load_questions(args.questions)
     dev = evaluate([q for q in questions if not q.held_out], search, args.corpus, label)
-    held = (
-        evaluate([q for q in questions if q.held_out], search, args.corpus, label)
-        if args.include_held_out
-        else None
-    )
+    existing = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
     text = render_markdown(
         dev,
-        held,
         args.corpus,
         COMPARISON.read_text(encoding="utf-8") if COMPARISON.exists() else None,
+        extract_answers_section(existing),
     )
     args.out.write_text(text, encoding="utf-8")
+    if args.include_held_out:
+        held = evaluate([q for q in questions if q.held_out], search, args.corpus, label)
+        append_heldout(args.heldout_out, render_heldout_run(held, args.corpus))
+        print(f"appended held-out run to {args.heldout_out}")
     print(render_table(dev))
     print(f"\nwrote {args.out}")
     return 0

@@ -77,7 +77,7 @@ def test_false_paraphrase_flag_is_caught() -> None:
 
 
 def test_unanswerable_cannot_be_paraphrase_and_count_is_enforced() -> None:
-    odd = replace(by_id("q41"), paraphrase=True)
+    odd = replace(by_id("q42"), paraphrase=True)
     assert any("only answerable" in p for p in verify_structure([odd], CORPUS))
     unflagged = [replace(q, paraphrase=False) for q in QUESTIONS]
     assert any("paraphrase questions" in p for p in verify_structure(unflagged, CORPUS))
@@ -97,7 +97,7 @@ def test_every_corpus_document_type_is_targeted() -> None:
 
 def test_cli_ok_and_suggest(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 0
-    assert "OK: 50 questions verified" in capsys.readouterr().out
+    assert "OK: 51 questions verified" in capsys.readouterr().out
     assert main(["--suggest"]) == 0
     assert "binary/security-concepts.docx: Security > OpenAPI > ¶50" in capsys.readouterr().out
 
@@ -130,7 +130,7 @@ def test_unanswerable_with_a_term_that_exists_is_caught() -> None:
 
 
 def test_structure_rules_are_enforced() -> None:
-    assert any("expected 50 questions" in p for p in verify_structure(QUESTIONS[:-1], CORPUS))
+    assert any("expected 51 questions" in p for p in verify_structure(QUESTIONS[:-1], CORPUS))
     duplicate = [*QUESTIONS[:-1], replace(QUESTIONS[-1], id="q01")]
     assert any("duplicate" in p for p in verify_structure(duplicate, CORPUS))
     broken = replace(by_id("q03"), multi_doc=True, expected_location=())
@@ -139,7 +139,7 @@ def test_structure_rules_are_enforced() -> None:
     assert any("multi_doc must be true" in p for p in problems)
     ghost = replace(by_id("q03"), expected_files=("fastapi/ghost.md",))
     assert any("does not exist" in p for p in verify_structure([ghost], CORPUS))
-    sneaky = replace(by_id("q41"), expected_files=("fastapi/index.md",), comment="no terms")
+    sneaky = replace(by_id("q42"), expected_files=("fastapi/index.md",), comment="no terms")
     problems = verify_structure([sneaky], CORPUS)
     assert any("no files, locations or facts" in p for p in problems)
     assert any("ABSENT" in p for p in problems)

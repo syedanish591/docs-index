@@ -1,0 +1,57 @@
+"""Configuration: environment variables and ``.env``, validated once by pydantic-settings.
+
+API keys are ``SecretStr``, so printing or logging a ``Settings`` shows ``**********``, never the
+key. Model names, URLs, timeouts and the refusal threshold are plain settings so nothing about a
+provider is hard-coded in the code that uses it.
+"""
+
+from __future__ import annotations
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Every provider speaks the OpenAI-compatible chat completions protocol (checked 2026-12-13).
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OLLAMA_BASE_URL = "http://localhost:11434/v1"
+
+# Chosen from each provider's /models list on 2026-12-13; gemini-2.5-flash answers 404 for new
+# users. Override in .env when a provider retires a model.
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+DEFAULT_OLLAMA_MODEL = "phi3:mini"
+
+# Best retrieval cosine similarity below which no answer is attempted: the highest value (on a 0.02
+# grid) that wrongly refuses no answerable dev question. Tuned on the dev questions only
+# (eval/tune_threshold.py, ADR 0006). It is tied to the default embedding model.
+DEFAULT_REFUSAL_THRESHOLD = 0.66
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
+
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    groq_model: str = DEFAULT_GROQ_MODEL
+    ollama_model: str = DEFAULT_OLLAMA_MODEL
+    gemini_base_url: str = GEMINI_BASE_URL
+    groq_base_url: str = GROQ_BASE_URL
+    ollama_base_url: str = OLLAMA_BASE_URL
+
+    # The order is the fallback order; a provider without a key is skipped.
+    llm_providers: list[str] = Field(default_factory=lambda: ["gemini", "groq", "ollama"])
+    llm_timeout_seconds: float = Field(default=30.0, gt=0)
+    ollama_timeout_seconds: float = Field(default=120.0, gt=0)  # a 3-4B model on a CPU is slow
+    llm_max_attempts: int = Field(default=3, ge=1, le=10)
+    # Minimum gap between two requests to one provider, to stay inside free-tier rate limits.
+    # Groq's free tier allows 8,000 tokens a minute for the default model (measured 2026-12-13);
+    # a prompt is about 2,500 tokens, so about 3 requests a minute. The gap only applies between
+    # requests in one process: a single `ask` never waits.
+    gemini_min_interval_seconds: float = Field(default=4.0, ge=0)
+    groq_min_interval_seconds: float = Field(default=20.0, ge=0)
+    ollama_min_interval_seconds: float = Field(default=0.0, ge=0)
+
+    refusal_threshold: float = Field(default=DEFAULT_REFUSAL_THRESHOLD, ge=-1, le=1)
