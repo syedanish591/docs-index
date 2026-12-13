@@ -60,6 +60,22 @@ HISTORY = [
     "| 0.773 | 1.000 (200/200) |",
     "| M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) "
     "| 0.876 | 1.000 (200/200) |",
+    "",
+    "### Eval changelog",
+    "",
+    "Changes to `eval/questions.jsonl` after milestone 1. Scores before and after a change are",
+    "not comparable question for question.",
+    "",
+    "| Date | Change | Reason |",
+    "|---|---|---|",
+    "| 2026-12-13 | q41 (email notifications) relabelled from unanswerable to answerable "
+    "(howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, key fact "
+    "`BackgroundTasks`) | The background-tasks page's opening example is sending an email "
+    "notification after the response, so the corpus does answer it. The old ABSENT terms "
+    "were too narrow. Found by reading the answers in M4 (ADR 0006). |",
+    "| 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) "
+    "| Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by "
+    "`eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |",
 ]
 
 

@@ -91,11 +91,14 @@ What the numbers say:
 
 ## Known problems with this evaluation
 
-- **q41 is arguable.** "How do I send email notifications from a FastAPI app?" is labelled
-  unanswerable, but the background-tasks page lists email notifications as the use case and the
-  model's grounded answer (use `BackgroundTasks`) is defensible. The question's absence check looked
-  for "send an email", the page says "sending an email". I did not relabel it after seeing the
-  result; the correct-refusal figure of 7/8 counts it as an error. The owner should decide.
+- **q41 was mislabelled, now fixed.** "How do I send email notifications from a FastAPI app?" was
+  labelled unanswerable, but the background-tasks page lists email notifications as its main use
+  case and the model's grounded answer (use `BackgroundTasks`) was right. The absence check looked
+  for "send an email"; the page says "sending an email". The owner decided on 2026-12-13 to relabel
+  it as answerable (expected source `background-tasks`) and to add q51 (Elasticsearch) to keep 10
+  unanswerable questions. The 7/8 correct-refusal figure above was measured before this; after it,
+  8/8 on the new dev set (33 answerable, 8 unanswerable). See the eval changelog in
+  `eval/results.md`.
 - **The matcher is lenient on plurals.** Trimming a plural `s` lets "worker" cover `--workers`, and
   it cannot detect a contradicted fact. Coverage is a floor on correctness, not proof.
 - **Eight unanswerable questions** are a small sample: one question is 12.5 points.

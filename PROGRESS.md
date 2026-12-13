@@ -11,8 +11,7 @@ Last updated: 2026-12-13
   [#7](https://github.com/syedanish591/docs-index/pull/7) is open and not merged. PR #6 (milestone 3) was squash-merged first.
 - **Next concrete step:** after the PR is merged, branch `m5-mcp` from `main` and start milestone 5
   (MCP server: search_documents, read_page, list_documents, get_outline, index_status; read-only).
-- **Owner decisions needed:** (1) q41 in the eval set is arguably answerable (see ADR 0006); keep
-  or relabel. (2) Nothing blocks M5.
+- **Owner decisions needed:** none.
 - **Blockers:** none.
 
 ## Milestones
@@ -34,7 +33,7 @@ Last updated: 2026-12-13
 ## Latest evaluation
 
 Date 2026-12-13, branch `m4-answers`, `make eval`. bge-small-en-v1.5, 300-token chunks, dev
-questions only: 40 (32 answerable, 8 unanswerable).
+questions only: 41 (33 answerable, 8 unanswerable). q41 was relabelled answerable and q51 added (eval changelog in `eval/results.md`).
 
 Retrieval (unchanged since M3, plus the new location metric):
 
@@ -42,11 +41,11 @@ Retrieval (unchanged since M3, plus the new location metric):
 |---|---|---|---|---|
 | M3 semantic | 0.938 (30/32) | 0.750 (24/32) | 0.876 | 0.875 / 0.375 |
 
-Answers (Gemini -> Groq -> Ollama; Gemini answered all 40; refusal threshold 0.66):
+Answers (Gemini -> Groq -> Ollama; Gemini answered all 41; refusal threshold 0.66):
 
 | Coverage | Every fact | Citation validity | Correct refusal | False refusal | Latency med / p95 |
 |---|---|---|---|---|---|
-| 0.781 | 23/32 | 1.000 (42/42) | 0.875 (7/8) | 0.125 (4/32) | 0.8 s / 1.2 s |
+| 0.788 | 24/33 | 1.000 (42/42) | 1.000 (8/8) | 0.121 (4/33) | 0.8 s / 1.2 s |
 
 Groq alone: coverage 0.594, 6/8 refused correctly, 6/32 false refusals. Ollama phi3:mini alone:
 0.534, 4/8, 2/29 (3 questions failed), 13 s median. Citations valid in all three. Details and
@@ -88,7 +87,7 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
 - The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. FTS5 and hybrid ranking arrive in M7 and should fix the 4 false refusals (release-notes sections).
 - Groq free tier is limited by tokens per minute (8,000): about 3 prompts a minute; it is a fallback, not a workhorse. phi3:mini aborts on 3 dev questions (token repeat) and is over 10x slower.
-- q41 is arguably answerable; key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
+- Key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
 - Included code samples repeat near-identical variants on some pages (ADR 0003).
 - Chunk size is estimated as 4 characters per token (ADR 0004); revisit with real embeddings.

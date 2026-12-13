@@ -36,7 +36,7 @@ design is in [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md).
 `corpus/` holds the English FastAPI docs (150 Markdown pages, MIT licence) plus five PDF and DOCX
 documents generated from other pages. Sources and licences are in `corpus/SOURCES.md`.
 
-`eval/questions.jsonl` has 50 questions (10 unanswerable, 10 needing two documents, 10 held out
+`eval/questions.jsonl` has 51 questions (10 unanswerable, 10 needing two documents, 10 held out
 for a final check). `eval/verify_questions.py` checks every quoted answer against the corpus, and
 `eval/run.py` scores any `(query, k) -> SearchResult` function. Current numbers, including a
 keyword baseline, answer quality and refusal, are in `eval/results.md`; held-out scores are

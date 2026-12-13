@@ -3,35 +3,35 @@
 Search under test: **semantic search, BAAI/bge-small-en-v1.5**
 Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`).
 
-## Dev questions (40: 32 answerable, 8 unanswerable)
+## Dev questions (41: 33 answerable, 8 unanswerable)
 
 | Metric | Value |
 |---|---|
-| Hit rate @5 (correct file) | 0.938 (30/32) |
-| Location hit @5 (correct file and page/section) | 0.750 (24/32) |
-| MRR @10 | 0.876 (over 32 answerable) |
+| Hit rate @5 (correct file) | 0.939 (31/33) |
+| Location hit @5 (correct file and page/section) | 0.758 (25/33) |
+| MRR @10 | 0.880 (over 33 answerable) |
 | Multi-document, all files in top 5 | 0.875 (7/8) |
 | Multi-document, all locations in top 5 | 0.375 (3/8) |
-| Citation validity | 1.000 (200/200) |
+| Citation validity | 1.000 (205/205) |
 | Correct refusal rate | 0.000 (0/8) |
-| False refusal rate (answerable) | 0.000 (0/32) |
+| False refusal rate (answerable) | 0.000 (0/33) |
 
 | Question type | Hit rate @5 |
 |---|---|
 | changes | 1.000 (11/11) |
-| howto | 0.929 (13/14) |
+| howto | 0.933 (14/15) |
 | lookup | 0.857 (6/7) |
 
 | Question wording | Hit rate @5 |
 |---|---|
-| direct (source wording) | 1.000 (21/21) |
+| direct (source wording) | 1.000 (22/22) |
 | paraphrase (plain wording) | 0.818 (9/11) |
 
 Missed (no expected file in top 5): q09, q21
 
 Location missed (no hit at an expected page/section in top 5): q09, q19, q21, q25, q29, q30, q31, q32
 
-Answered but should refuse: q41, q42, q44, q45, q46, q48, q49, q50
+Answered but should refuse: q42, q44, q45, q46, q48, q49, q50, q51
 
 ## Held-out questions
 
@@ -76,30 +76,38 @@ BM25 over the same chunks (keyword baseline):
 | M2 code includes | chunk-level BM25, 2187 chunks, code inlined | 0.844 (27/32) | 0.773 | 1.000 (200/200) |
 | M3 (this run) | bge-small-en-v1.5, 300-token chunks, 2530 chunks | 0.938 (30/32) | 0.876 | 1.000 (200/200) |
 
+### Eval changelog
+
+Changes to `eval/questions.jsonl` after milestone 1. Scores before and after a change are
+not comparable question for question.
+
+| Date | Change | Reason |
+|---|---|---|
+| 2026-12-13 | q41 (email notifications) relabelled from unanswerable to answerable (howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, key fact `BackgroundTasks`) | The background-tasks page's opening example is sending an email notification after the response, so the corpus does answer it. The old ABSENT terms were too narrow. Found by reading the answers in M4 (ADR 0006). |
+| 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) | Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by `eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |
+
 <!-- answers:start -->
-## Answer evaluation (dev questions: 32 answerable, 8 unanswerable)
+## Answer evaluation (dev questions: 33 answerable, 8 unanswerable)
 
 System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b) -> ollama (phi3:mini), BAAI/bge-small-en-v1.5**, refusal threshold 0.66 on the best retrieval score. Key facts are matched by normalised text (`eval/facts.py`), with no LLM judge. Latency is the LLM time only; a cached reply keeps the latency it was first measured with.
 
 | Metric | Value |
 |---|---|
-| Key-fact coverage (answerable; a refusal scores 0) | 0.781 |
-| Key-fact coverage, answered questions only | 0.893 |
-| Answers with every key fact | 0.719 (23/32) |
+| Key-fact coverage (answerable; a refusal scores 0) | 0.788 |
+| Key-fact coverage, answered questions only | 0.897 |
+| Answers with every key fact | 0.727 (24/33) |
 | Citation validity | 1.000 (42/42) |
-| Answers citing an expected file | 1.000 (28/28) |
-| Answers citing an expected page/section | 0.857 (24/28) |
-| Correct refusal (unanswerable questions) | 0.875 (7/8) |
-| False refusal (answerable questions) | 0.125 (4/32) |
+| Answers citing an expected file | 1.000 (29/29) |
+| Answers citing an expected page/section | 0.862 (25/29) |
+| Correct refusal (unanswerable questions) | 1.000 (8/8) |
+| False refusal (answerable questions) | 0.121 (4/33) |
 | LLM latency, median / p95 | 0.8s / 1.2s |
-| Answered by | gemini 40 |
-| Replies served from the cache | 40/40 |
+| Answered by | gemini 41 |
+| Replies served from the cache | 41/41 |
 
 | Refusal reasons | Unanswerable (correct) | Answerable (false) |
 |---|---|---|
-| model_not_found | 7 | 4 |
-
-Answered but should refuse: q41
+| model_not_found | 8 | 4 |
 
 Refused but answerable: q21, q25, q29, q30
 

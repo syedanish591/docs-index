@@ -55,8 +55,8 @@ def fixed(*hits: Hit, abstained: bool = False) -> SearchFn:
 
 def test_oracle_scores_perfectly() -> None:
     report = evaluate(QUESTIONS, oracle, CORPUS)
-    assert report.questions == 50
-    assert report.answerable == 40
+    assert report.questions == 51
+    assert report.answerable == 41
     assert report.unanswerable == 10
     assert report.hit_rate == 1.0
     assert report.mrr == 1.0
@@ -77,7 +77,7 @@ def test_returning_nothing_refuses_everything() -> None:
     assert report.false_refusal_rate == 1.0
     assert report.citations == 0
     assert report.citation_validity == 0.0
-    assert len(report.missed) == 40
+    assert len(report.missed) == 41
 
 
 def test_rank_drives_hit_rate_and_mrr() -> None:
@@ -176,7 +176,7 @@ def test_main_excludes_held_out_by_default(tmp_path: Path) -> None:
     out = tmp_path / "results.md"
     assert main(["--search", "tests.stub_search:oracle", "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
-    assert "Dev questions (40: 32 answerable, 8 unanswerable)" in text
+    assert "Dev questions (41: 33 answerable, 8 unanswerable)" in text
     assert "results-heldout.md" in text
     assert "Held-out questions (" not in text
     assert not (tmp_path / "results-heldout.md").exists()
