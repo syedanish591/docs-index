@@ -83,6 +83,12 @@ use it from Claude Code: `claude mcp add --transport http docs-index http://127.
 --header "Authorization: Bearer <token>"`. `--host` can bind another address; put TLS in front
 of it if you do.
 
+The HTTP server also limits request bodies (64 KiB) and requests per client (120 a minute, burst
+30; `HTTP_MAX_BODY_BYTES`, `HTTP_REQUESTS_PER_MINUTE`, `HTTP_RATE_BURST`), answers `GET /health`
+without a token, and writes one JSON log line per event to stderr with a `request_id` (also sent
+back as the `X-Request-ID` header). Logs never contain document text, tokens or keys
+(`LOG_FORMAT=text` for a terminal). Threat model and known limitations: [docs/security.md](docs/security.md).
+
 ## Keep the index in sync with the folder
 
 ```
