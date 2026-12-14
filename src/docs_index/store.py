@@ -1,10 +1,10 @@
 """SQLite storage: documents and chunks, versioned migrations, one transaction per document.
 
 The schema version lives in ``PRAGMA user_version``. Each entry of ``MIGRATIONS`` upgrades the
-database by one version and runs inside a transaction together with the version bump. The FTS5
-keyword index arrives in a later milestone as a further migration. Vectors live in a sqlite-vec
-``vec0`` table keyed by chunk id (migration 3); they are written and deleted together with the
-chunks they belong to, in the same transaction.
+database by one version and runs inside a transaction together with the version bump. Vectors live
+in a sqlite-vec ``vec0`` table keyed by chunk id (migration 3) and the FTS5 keyword index
+(migration 5) holds each chunk's heading path and text under the chunk's rowid; both are written
+and deleted together with the chunks they belong to, in the same transaction.
 """
 
 from __future__ import annotations
@@ -27,6 +27,11 @@ from docs_index.models import (
 )
 
 VECTOR_DIM = 384
+# Keyword index tokenizer: Porter stemming over unicode61 (chosen by eval, ADR 0009).
+FTS_TOKENIZER = "porter unicode61"
+# BM25 column weights: a match in the heading path counts this many times a match in the text.
+# 1.0 and 2.0 scored identically on the dev set, so the simpler value stays (ADR 0009).
+HEADING_WEIGHT = 1.0
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -71,6 +76,13 @@ MIGRATIONS: tuple[str, ...] = (
     """,
     # Facts about the index as a whole: root folder, last run time, chunk settings.
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    # Keyword index over heading path and text, keyed by the chunk's rowid, backfilled from the
+    # chunks already stored. Kept in step by save_document and _delete_chunks.
+    f"""
+    CREATE VIRTUAL TABLE chunk_fts USING fts5(heading, body, tokenize = '{FTS_TOKENIZER}');
+    INSERT INTO chunk_fts (rowid, heading, body)
+        SELECT rowid, replace(heading_path, char(31), ' > '), text FROM chunks;
+    """,  # noqa: S608 (only constants and "?" marks are interpolated)
 )
 
 HEADING_JOIN = "\x1f"  # unit separator: cannot appear in a heading
@@ -99,6 +111,13 @@ class Filters:
 
     path_prefix: str | None = None
     document_types: frozenset[DocumentType] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KeywordMatch:
+    chunk: Chunk
+    citation: str
+    score: float  # BM25 relevance, higher is better
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +218,12 @@ class Store:
                 " text_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [_chunk_row(document_id, document.type, chunk) for chunk in chunks],
             )
+            self._db.execute(
+                "INSERT INTO chunk_fts (rowid, heading, body)"
+                " SELECT rowid, replace(heading_path, char(31), ' > '), text FROM chunks"
+                " WHERE document_id = ?",
+                (document_id,),
+            )
             self._db.executemany(
                 "INSERT INTO chunk_vectors (chunk_id, model, embedding) VALUES (?,?,?)",
                 [
@@ -278,7 +303,14 @@ class Store:
             )
 
     def _delete_chunks(self, document_id: int) -> None:
-        """Remove a document's vectors, then its chunks (vec0 has no foreign keys)."""
+        """Remove a document's keyword entries and vectors, then its chunks.
+
+        vec0 and FTS5 tables have no foreign keys, so they are cleared by hand first.
+        """
+        self._db.execute(
+            "DELETE FROM chunk_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE document_id = ?)",
+            (document_id,),
+        )
         self._db.execute(
             "DELETE FROM chunk_vectors WHERE chunk_id IN"
             " (SELECT id FROM chunks WHERE document_id = ?)",
@@ -363,24 +395,54 @@ class Store:
             " WHERE v.embedding MATCH ? AND v.k = ? AND v.model = ?"
         )
         params: list[object] = [sqlite_vec.serialize_float32(list(query)), k, model]
-        if filters is not None:
-            candidates = "SELECT c2.id FROM chunks c2 JOIN documents d2 ON d2.id = c2.document_id"
-            conditions: list[str] = []
-            condition_params: list[object] = []
-            if filters.path_prefix:
-                conditions.append("substr(d2.path, 1, ?) = ?")
-                condition_params += [len(filters.path_prefix), filters.path_prefix]
-            if filters.document_types is not None:
-                marks = ",".join("?" * len(filters.document_types))
-                conditions.append(f"d2.type IN ({marks})")
-                condition_params += sorted(t.value for t in filters.document_types)
-            if conditions:
-                sql += f" AND v.chunk_id IN ({candidates} WHERE {' AND '.join(conditions)})"
-                params += condition_params
+        condition = _filter_condition(filters)
+        if condition is not None:
+            sql += (
+                " AND v.chunk_id IN (SELECT c2.id FROM chunks c2"  # noqa: S608 (only constants and "?" marks are interpolated)
+                f" JOIN documents d2 ON d2.id = c2.document_id WHERE {condition[0]})"
+            )
+            params += condition[1]
         rows = self._db.execute(sql + " ORDER BY v.distance", params).fetchall()
         return [
             Neighbour(_chunk(row), str(row["citation"]), float(row["distance"])) for row in rows
         ]
+
+    def keyword(self, match: str, limit: int, filters: Filters | None = None) -> list[KeywordMatch]:
+        """The ``limit`` chunks best matching an FTS5 ``match`` expression, best first (BM25).
+
+        Build ``match`` with ``keyword.match_expression``. Filters apply before ranking.
+        """
+        sql = (
+            "SELECT c.*, d.path AS document_path,"  # noqa: S608 (only constants and "?" marks are interpolated)
+            f" -bm25(chunk_fts, {HEADING_WEIGHT}, 1.0) AS relevance FROM chunk_fts"
+            " JOIN chunks c ON c.rowid = chunk_fts.rowid JOIN documents d ON d.id = c.document_id"
+            " WHERE chunk_fts MATCH ?"
+        )
+        params: list[object] = [match]
+        condition = _filter_condition(filters, "d")
+        if condition is not None:
+            sql += f" AND {condition[0]}"
+            params += condition[1]
+        rows = self._db.execute(
+            sql + " ORDER BY relevance DESC, c.id LIMIT ?", [*params, limit]
+        ).fetchall()
+        return [
+            KeywordMatch(_chunk(row), str(row["citation"]), float(row["relevance"])) for row in rows
+        ]
+
+    def similarities(
+        self, query: Sequence[float], model: str, chunk_ids: Sequence[str]
+    ) -> dict[str, float]:
+        """Cosine similarity between ``query`` and the stored vectors of the given chunks."""
+        if not chunk_ids:
+            return {}
+        marks = ",".join("?" * len(chunk_ids))
+        rows = self._db.execute(
+            "SELECT chunk_id, 1.0 - vec_distance_cosine(embedding, ?) FROM chunk_vectors"  # noqa: S608 (only constants and "?" marks are interpolated)
+            f" WHERE model = ? AND chunk_id IN ({marks})",
+            [sqlite_vec.serialize_float32(list(query)), model, *chunk_ids],
+        ).fetchall()
+        return {str(chunk_id): float(similarity) for chunk_id, similarity in rows}
 
     def database_bytes(self) -> int:
         """Size of the main database file once the write-ahead log has been merged into it."""
@@ -391,6 +453,24 @@ class Store:
     def chunk_sizes(self) -> list[int]:
         rows = self._db.execute("SELECT length(text) FROM chunks ORDER BY id").fetchall()
         return [int(row[0]) for row in rows]
+
+
+def _filter_condition(
+    filters: Filters | None, alias: str = "d2"
+) -> tuple[str, list[object]] | None:
+    """SQL and parameters restricting documents to ``filters``; None when nothing restricts."""
+    if filters is None:
+        return None
+    conditions: list[str] = []
+    params: list[object] = []
+    if filters.path_prefix:
+        conditions.append(f"substr({alias}.path, 1, ?) = ?")
+        params += [len(filters.path_prefix), filters.path_prefix]
+    if filters.document_types is not None:
+        marks = ",".join("?" * len(filters.document_types))
+        conditions.append(f"{alias}.type IN ({marks})")
+        params += sorted(t.value for t in filters.document_types)
+    return (" AND ".join(conditions), params) if conditions else None
 
 
 def _chunk_row(document_id: int, kind: DocumentType, chunk: Chunk) -> tuple[object, ...]:

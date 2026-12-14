@@ -20,7 +20,8 @@ from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 
 from docs_index.embeddings import Embedder
 from docs_index.llm import Completion, LLMProvider, Message
-from docs_index.search import SearchHit, search
+from docs_index.rerank import Reranker
+from docs_index.search import SearchHit, SearchOptions, retrieve
 from docs_index.store import Store
 
 log = logging.getLogger(__name__)
@@ -203,13 +204,18 @@ def answer_question(
     llm: LLMProvider,
     *,
     threshold: float,
+    reranker: Reranker | None = None,
+    options: SearchOptions | None = None,
 ) -> Answer:
     """Answer ``question`` from the index, or say it was not found.
 
     Raises ``AllProvidersFailed`` only when no LLM provider can be reached.
     """
-    hits = search(store, embedder, question, RETRIEVE_K)
-    top = hits[0].score if hits else 0.0
+    retrieval = retrieve(store, embedder, question, RETRIEVE_K, reranker=reranker, options=options)
+    hits = retrieval.hits
+    # Refusal looks at the best vector similarity, not at the fused or reranked order: only that
+    # score has a meaning the threshold was tuned on (ADR 0009).
+    top = retrieval.best_similarity if hits else 0.0
     context = select_context(hits)
 
     def refused(reason: Reason, completion: Completion | None = None) -> Answer:
