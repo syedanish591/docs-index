@@ -10,6 +10,8 @@ from __future__ import annotations
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from docs_index.rerank import DEFAULT_RERANK_MODEL
+
 # Every provider speaks the OpenAI-compatible chat completions protocol (checked 2026-12-13).
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
@@ -60,3 +62,8 @@ class Settings(BaseSettings):
     mcp_port: int = Field(default=8765, ge=1, le=65535)
 
     refusal_threshold: float = Field(default=DEFAULT_REFUSAL_THRESHOLD, ge=-1, le=1)
+
+    # Cross-encoder rescoring of the best fused candidates. Off by default: on the dev set it cost
+    # 0.4 to 1.7 s a query and did not improve hit rate or location hit (ADR 0009).
+    rerank_enabled: bool = False
+    rerank_model: str = DEFAULT_RERANK_MODEL
