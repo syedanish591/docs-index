@@ -3,7 +3,7 @@
 Read this first at the start of every session. Rules for keeping it current are in CLAUDE.md
 ("Progress tracking"). Dates are the local dates in `git log`.
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## Current status
 
@@ -35,21 +35,27 @@ Last updated: 2026-12-13
 ## Latest evaluation
 
 Date 2026-12-14, branch `m7-hybrid`. bge-small-en-v1.5, 300-token chunks, dev questions only (41: 33
-answerable, 8 unanswerable). Full ablation table: `eval/results.md`.
+answerable, 8 unanswerable, 16 multi-document; the dev set changed on 2026-12-14, see the eval
+changelog, so older numbers are not comparable). Full ablation: `eval/results.md`.
 
 | Search (dev) | Hit @5 | Location hit @5 | MRR @10 | Multi-doc files | q52 rank | p50 / p95 |
 |---|---|---|---|---|---|---|
-| M3 vector only | 0.909 | 0.727 | 0.849 | 0.875 | 32 | 14 / 16 ms |
-| keyword only (FTS5) | 0.909 | 0.818 | 0.813 | 0.500 | 5 | 30 / 31 ms |
-| **hybrid RRF + cap 3 (chosen)** | 0.939 | 0.879 | 0.847 | 0.500 | 5 | 21 / 31 ms |
-| hybrid + cross-encoder top 30 | 0.879 | 0.758 | 0.836 | 0.750 | 2 | 1684 / 1999 ms |
+| M3 vector only | 0.909 | 0.697 | 0.849 | 0.625 | 32 | 17 / 19 ms |
+| hybrid RRF + cap 3 (M7 first pass) | 0.939 | 0.879 | 0.847 | 0.562 | 5 | 20 / 30 ms |
+| hybrid + cross-encoder top 30 (off) | 0.879 | 0.758 | 0.820 | 0.625 | 2 | 1511 / 1622 ms |
+| **+ decomposition, changelog stream, whole question first (chosen)** | 0.939 | 0.879 | 0.847 | 0.812 | 5 | 30 / 58 ms |
 
-Answers (Gemini, refusal threshold 0.66 unchanged, no reranker): two fresh runs, false refusal 5/33
-both times (M4: 4/33 cached, 5/33 fresh), coverage mean 0.682 (min 0.652), correct refusal 7/8 to 8/8,
-citations 1.000. The three release-notes refusals (q25, q29, q30) are fixed (their sections now rank
-2 to 4, not 12 to 19); new refusals q19, q22, q36, q41 and an unchanged q21 keep the total flat (ADR 0009).
-Held-out, run once (`eval/results-heldout.md`): retrieval hit@5 8/8, location 6/8, MRR 0.750; answers
-coverage 0.750, false refusal 2/8, correct refusal 2/2, citations 10/10.
+Answers, mean of 3 fresh runs, same questions (ADR 0010):
+
+| | M7 answer flow | Evidence-first (now) |
+|---|---|---|
+| False refusal | 0.202 (5 to 9 of 33) | 0.061 (2 of 33, every run) |
+| Correct refusal | 0.875 (7/8) | 0.875 (7/8) |
+| Key-fact coverage | 0.677 | 0.722 |
+| Invalid citations / unverified quotes in final answers | 0 / n.a. | 0 / 0 |
+| LLM calls per question | 1.00 | 1.02 (escalation never fired) |
+
+Held-out (not re-run in the second pass; the first-pass result is in `eval/results-heldout.md`).
 
 ## Decisions log
 
@@ -80,6 +86,8 @@ coverage 0.750, false refusal 2/8, correct refusal 2/2, citations 10/10.
 - `meta` table (migration 4); a run that changes nothing still writes nothing, so `last_indexed_at` means "content last changed": ADR 0007
 - Sync: one `index_folder(only=...)` for full and incremental scans; size+mtime before SHA-256 (trusted only with a matching scan signature and a 2 s racy window); renames keep chunks and vectors; watchdog events only queue paths, one worker thread is the single writer; full scan every 10 min, `--poll` for network folders: [ADR 0008](docs/adr/0008-folder-sync.md)
 - Hybrid retrieval: FTS5 `porter unicode61` over heading path + text (migration 5, same transaction), RRF k=60 over 50+50 candidates, cap 3 per file; refusal stays on best vector cosine (threshold 0.66 re-checked); cross-encoder implemented but off by default (1.7 s for no gain): [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
+- Multi-part questions: rule-based split, changelog-only stream for "which version" parts, round-robin merge behind the whole question's best 4; weighted RRF is a setting, off: addendum to [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
+- Answers: one call, evidence quotes first, `status` full/partial/none, quotes verified verbatim in code, escalation to stronger models on a confident none (never fired on dev): [ADR 0010](docs/adr/0010-evidence-first-answering.md)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -88,7 +96,7 @@ coverage 0.750, false refusal 2/8, correct refusal 2/2, citations 10/10.
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
-- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. Hybrid search fixed the release-notes false refusals but total false refusals stayed at 5/33 (ADR 0009). Multi-document questions got worse with hybrid (files in top 5: 0.875 to 0.500).
+- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. Hybrid search fixed the release-notes false refusals but total false refusals stayed at 5/33 (ADR 0009). Multi-document recall was fixed with decomposition and a changelog stream (ADR 0009 addendum); the 4 whole-question lead hits and the changelog word list are fitted to this corpus.
 - Groq free tier is limited by tokens per minute (8,000): about 3 prompts a minute; it is a fallback, not a workhorse. phi3:mini aborts on 3 dev questions (token repeat) and is over 10x slower.
 - Key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
@@ -105,6 +113,12 @@ coverage 0.750, false refusal 2/8, correct refusal 2/2, citations 10/10.
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-14: milestone 7, second pass: multi-doc retrieval and over-refusal (m7-hybrid)
+- Dev set: 8 multi-document questions added (q53 to q60), 8 easy single-document ones removed. Re-measured the M7 answer flow on it first (false refusal 0.202).
+- Added `decompose.py`, `Filters.path_contains`, weighted RRF, `eval/ablation.py --only decomposition`; evidence-first prompt with `status`, verbatim quote checks, escalation (`eval/tune_escalation.py`), LLM calls per question in the eval, ADR 0010.
+- Decomposition alone changed nothing (the release-notes chunk ranks below topic pages); a changelog-only stream did (0.562 to 0.812), and it needed the whole question's top 4 kept first to avoid losing q12. Escalation never triggered on dev.
+- Held-out not re-run.
 
 ### 2026-12-14: milestone 7, hybrid search (m7-hybrid)
 - Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.

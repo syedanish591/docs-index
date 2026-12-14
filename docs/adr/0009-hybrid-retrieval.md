@@ -54,6 +54,40 @@ what threshold 0.66 was tuned on. Re-tuned on the dev set with the new pipeline
 (`eval/tune_threshold.py`): the best 0.66 again, since the highest threshold that refuses no answerable
 question is unchanged. Every hit also carries its own cosine `score`, computed for chunks found only by keyword.
 
+## Addendum: multi-part questions (milestone 7, second pass)
+
+The dev set now has 16 multi-document questions (8 added, 8 easy single-document ones removed; see the
+eval changelog), and on it plain hybrid search found every expected file in the top 5 for only
+0.562 (9/16). The misses are almost all a release-notes entry ranking 5th to 19th behind the pages
+about the same topic.
+
+- **Rule-based decomposition** (`decompose.py`). A question is split where an "and" or a second
+  question mark is followed by a new question phrase ("..., and how do I ...?"). At most three parts,
+  each with at least two searchable words, otherwise the question is left alone and takes the
+  unchanged path (tested: single questions give identical results). Each part is searched with the
+  normal hybrid pipeline and the rankings are interleaved round-robin before the per-file cap. The rules
+  engage on 14 of the 16 dev multi-document questions; the other two (q31, q32) ask two things in
+  one clause ("both the CLI and the editor") and would need an LLM split. It was not built: the files-in-top-5 rate
+  passed the target without it.
+- **Alone it does nothing** (0.562 to 0.562): the part about the topic is ranked by the topic pages.
+  What helped was a **changelog stream**: when a part asks "which version/release ...", the same
+  hybrid search also runs over documents whose path contains release, changelog, changes, history or
+  whats-new, and its best 3 chunks join the merge. That alone gives 0.812. It is a heuristic about
+  file names.
+- **The whole question as well.** Decomposed single-document questions lost ground (MRR 0.847 to
+  0.802, q12 fell out of the top 5): "how many does the example use?" alone is a noisy query. The
+  whole question's own best 4 hits now come first and the interleaved parts fill the rest. The 4 was
+  picked on the dev set (0 to 3 left q12 out; with 4 location hit is 29/33 again) and is the most
+  fitted number in the pipeline.
+- **Weighted RRF** (vector counts more than keyword), kept as the `RRF_VECTOR_WEIGHT` setting and
+  off by default (1.0). Weight 1.5 to 3 lowered hit@5 from 0.939 to 0.909, MRR and location hit, and
+  moved q52 from 5th to 7th to 9th; 2.0 reached 0.750 multi-document alone, and nothing on top of
+  the chosen setup. It is a fallback if keyword matching misleads on another corpus.
+
+Final dev numbers (all components, reranker off): hit@5 0.939, MRR 0.847, location hit 0.879, multi-document
+files 0.812 (13/16), multi-document locations 0.438, q52 rank 5, query p50 30 ms and p95 58 ms
+(plain hybrid 20 / 30 ms; the extra streams cost a few embeddings of short strings).
+
 ## Consequences
 
 - Index size grows by about 2 MB (the FTS table duplicates chunk text); indexing time is unchanged.
@@ -64,4 +98,5 @@ question is unchanged. Every hit also carries its own cosine `score`, computed f
   refusals did not fall (5/33 over two fresh runs, against 4/33 cached and 5/33 fresh in M4):
   q21 and q19 are still not retrieved by any mode, q22 got worse with hybrid (rank 3 to 11), and q36 and
   q41 are refused by the model although the right chunk is first in its context.
-- Not done: query-time tuning of the pool sizes beyond the table, and fixing the multi-document drop.
+- Not done: query-time tuning of the pool sizes beyond the table. The multi-document drop against
+  vector-only search (on the 8 old questions) is addressed by the addendum.
