@@ -25,12 +25,14 @@ jobs:
       # No Ollama on the runner: the chain is Gemini then Groq.
       LLM_PROVIDERS: '["gemini","groq"]'
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .docs-index/models
           key: fastembed-bge-small-en-v1.5-v1
@@ -41,7 +43,7 @@ jobs:
       # --runs 2 asks the models again each time (no cache) and reports mean and spread. The
       # exit code is 3 when any citation is invalid and 1 when every provider failed.
       - run: uv run python -m eval.answers --runs 2
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: answer-eval-results

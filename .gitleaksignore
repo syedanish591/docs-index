@@ -1,0 +1,14 @@
+# Findings from the full-history gitleaks scan, each reviewed by the owner and judged a false
+# positive. One fingerprint per finding; no whole paths are ignored.
+
+# Placeholder "G-KEY" / "Q-KEY" in a settings test
+076197c36009df3d9898cde55bcd01379e6701af:tests/test_llm.py:generic-api-key:281
+
+# FastAPI's public example SECRET_KEY (docs sample code)
+27984d889db402304d4120c3f2c38b489423aa05:corpus/includes/docs_src/security/tutorial005.py:generic-api-key:17
+
+# FastAPI's public example SECRET_KEY (docs sample code)
+27984d889db402304d4120c3f2c38b489423aa05:corpus/includes/docs_src/security/tutorial004.py:generic-api-key:13
+
+# Example JWT from FastAPI's docs
+2cb95a2827443f1d41120df7f9887abb51ad5c11:corpus/fastapi/tutorial/security/oauth2-jwt.md:jwt:16

@@ -1,0 +1,17 @@
+# Gitleaks configuration: the default rules plus a narrow allowlist for the fake credentials that
+# the tests use on purpose. Nothing is allowlisted by directory, so a real secret committed under
+# tests/ is still caught.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used by tests"
+regexes = [
+  '''CANARY-ENV-[0-9a-f]+''',
+  '''secret-key''',
+  '''gsk_abcdefghijk''',
+  '''AIzaSyABCDEFGH''',
+  '''org_01m3p7zk22erz8c10s9ph1hena''',
+  '''G-KEY''',
+  '''Q-KEY''',
+]

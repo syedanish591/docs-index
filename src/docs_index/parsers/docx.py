@@ -14,6 +14,7 @@ from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from docs_index.parsers import limits
 from docs_index.parsers.base import Block, BlockKind, ParseError
 
 
@@ -41,6 +42,7 @@ def _table_text(table: Table) -> str:
 
 
 def parse_docx(data: bytes) -> list[Block]:
+    limits.check_zip_container(data, "DOCX")
     try:
         document = Document(BytesIO(data))
         blocks: list[Block] = []

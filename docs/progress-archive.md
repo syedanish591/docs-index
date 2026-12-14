@@ -31,3 +31,16 @@ Older session-log entries moved out of PROGRESS.md (newest first).
 ### 2026-12-13: milestone 0, setup and CI (PR #1)
 - Added pyproject (uv, ruff, pyright, pytest), Makefile, pre-commit, GitHub Actions CI, ADR 0001 and README.
 - Fixed `setup-uv` pinning after finding it has no floating major tag. Merged.
+
+### 2026-12-13: milestone 6, live folder sync (m6-sync)
+- Merged PR #8 (after merging main into it; only PROGRESS.md conflicted) and PR #9 earlier. Quick fix first: temperature was already 0 for every provider, so the 0.106 gap between cached and fresh coverage is provider nondeterminism; `eval.answers --runs N` now repeats uncached and reports mean, min, max and unstable questions, and the nightly workflow uses `--runs 2`.
+- Added `sync.py` (`Syncer`: debounce, size-stable wait, batch retries with backoff, parse-failure retries, startup and timed scans, poll mode), `index_folder(only=...)` with stat-first change detection, rename detection and `Store.rename_document`/`touch_document`, `docs-index watch`, `serve --watch`, `LazyEmbedder`, the `sync` block of `index_status`, ADR 0008.
+- 49 sync tests (real watchdog events; waits are on observable state, never fixed sleeps) including a subprocess killed with `os._exit` mid-transaction. `scripts/flaky_check.sh` (`make sync-loop`) ran them 20 times in a row on macOS (20/20 passed, 180 s). CI on Linux caught a real bug the first time: rename halves delivered apart were indexed as delete + new; the debounce is now a burst-wide quiet period, with a regression test.
+- Save to searchable with the real model and default settings (`scripts/measure_sync_latency.py`, 8 trials): add 1.54 s, edit 1.54 s, rename 1.53 s, delete 1.03 s median. A rescan of the unchanged 155-page corpus: 0.5 s, no file read, no write.
+- Left: PR review and merge, then M7.
+
+### 2026-12-13: milestone 5, MCP server (m5-mcp)
+- Closed M4: relabelled q41, added q51 (51 questions, 10 unanswerable), re-ran the answer eval (cached except q51). `gh workflow run` could not dispatch `eval.yml` from a branch (404, the file must exist on the default branch), so the owner chose merge first; PR #7 squash-merged, then the workflow passed on `main` with the repo secrets (Gemini 41/41, 0 cache hits: coverage 0.682, correct refusal 8/8, false refusal 5/33, citations 39/39; lower coverage than the cached local run is normal model variance).
+- Added `service.py`, `mcp_server.py`, `docs-index serve [--http]`, store meta table and read-only open, `.mcp.json`, README setup, ADR 0007, 81 new tests (contract tests through an in-process MCP client, HTTP token test).
+- Real test from Claude Code (`claude -p` with `.mcp.json`): a FastAPI background-tasks question and a DOCX one were answered with correct file and location; a `../../../etc/hosts` read was refused; an Elasticsearch question found nothing relevant. It exposed a misleading "score below 0.6 means not covered" in a tool description; fixed.
+- Left: merge, then M6.

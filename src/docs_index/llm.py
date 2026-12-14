@@ -15,17 +15,17 @@ import hashlib
 import json
 import logging
 import random
-import re
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 import httpx
 from pydantic import SecretStr
 
+from docs_index.observability import SECRET_SHAPES, log_event
 from docs_index.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -33,7 +33,6 @@ log = logging.getLogger(__name__)
 DEFAULT_CACHE = Path(".docs-index/llm-cache.db")
 _BODY_EXCERPT = 200  # characters of an error body to keep in a message
 # Error bodies can echo account identifiers or key fragments; none of that belongs in a log line.
-_SECRET_SHAPES = re.compile(r"\b(?:org_|gsk_|sk-|AIza)[\w-]{6,}|Bearer\s+\S+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +48,8 @@ class Completion:
     model: str
     latency_seconds: float  # of the request that produced the text (original, if cached)
     cached: bool = False
+    prompt_tokens: int = 0  # as reported by the provider; 0 when it reports none or on a cache hit
+    completion_tokens: int = 0
 
 
 class ProviderError(Exception):
@@ -138,7 +139,7 @@ class OpenAICompatProvider:
             self._throttle()
             started = self._clock()
             try:
-                text = self._request(payload)
+                text, prompt_tokens, completion_tokens = self._request(payload)
             except ProviderError as error:
                 wait = self._wait(attempt, error)
                 if wait is None:
@@ -149,7 +150,10 @@ class OpenAICompatProvider:
                 )  # fmt: skip
                 self._sleep(wait)
                 continue
-            return Completion(text, self._name, self._model, self._clock() - started)
+            return Completion(
+                text, self._name, self._model, self._clock() - started, False,
+                prompt_tokens, completion_tokens,
+            )  # fmt: skip
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _throttle(self) -> None:
@@ -172,9 +176,9 @@ class OpenAICompatProvider:
     def _redact(self, text: str) -> str:
         if self._api_key:
             text = text.replace(self._api_key, "***")
-        return _SECRET_SHAPES.sub("***", text)
+        return SECRET_SHAPES.sub("***", text)
 
-    def _request(self, payload: dict[str, Any]) -> str:
+    def _request(self, payload: dict[str, Any]) -> tuple[str, int, int]:
         try:
             response = self._client.post(
                 self._url, json=payload, headers=self._headers, timeout=self._timeout
@@ -195,12 +199,22 @@ class OpenAICompatProvider:
                 retry_after=_retry_after(response) if retryable else None,
             )
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            body = response.json()
+            content = body["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as error:
             raise ProviderError("malformed response", retryable=True) from error
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("empty response", retryable=True)
-        return content
+        usage: dict[str, object] = {}
+        if isinstance(body, dict):
+            reported = cast("dict[str, object]", body).get("usage")
+            if isinstance(reported, dict):
+                usage = cast("dict[str, object]", reported)
+        return content, _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens"))
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -279,7 +293,7 @@ class FallbackChain:
         if self.cache is not None:
             for provider in self.providers:  # any provider's earlier answer will do
                 if (hit := self.cache.get(key, provider.model)) is not None:
-                    log.info("answered from cache (%s, %s)", hit.provider, hit.model)
+                    log_event(log, "llm_call", provider=hit.provider, model=hit.model, cached=True)
                     return hit
         errors: list[str] = []
         for provider in self.providers:
@@ -289,9 +303,13 @@ class FallbackChain:
                 log.warning("%s failed, falling back: %s", provider.name, error)
                 errors.append(f"{provider.name}: {error}")
                 continue
-            log.info(
-                "answered by %s (%s) in %.1fs",
-                completion.provider, completion.model, completion.latency_seconds,
+            log_event(
+                log, "llm_call",
+                provider=completion.provider, model=completion.model,
+                latency_ms=round(completion.latency_seconds * 1000),
+                prompt_tokens=completion.prompt_tokens,
+                completion_tokens=completion.completion_tokens,
+                fallbacks=len(errors),
             )  # fmt: skip
             if self.cache is not None:
                 self.cache.put(key, completion)

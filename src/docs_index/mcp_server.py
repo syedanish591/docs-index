@@ -7,8 +7,11 @@ without a bearer token and checks it on every request. Design reasons: ADR 0007.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import logging
 import sys
+import time
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -21,7 +24,9 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from docs_index import __version__
+from docs_index.http_layer import HttpLimits, wrap
 from docs_index.models import DocumentType
+from docs_index.observability import log_event, request_context
 from docs_index.service import (
     MAX_K,
     MAX_LIST_LIMIT,
@@ -70,10 +75,23 @@ def _guard[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     """Turn a rejected request into an error the model can read and act on."""
 
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return function(*args, **kwargs)
-        except ToolInputError as error:
-            raise ToolError(str(error)) from error
+        started = time.perf_counter()
+        outcome = "ok"
+        with request_context():  # keeps the HTTP request's id; stdio calls get a fresh one
+            try:
+                return function(*args, **kwargs)
+            except ToolInputError as error:
+                outcome = "rejected"
+                raise ToolError(str(error)) from error
+            except Exception:
+                outcome = "error"
+                raise
+            finally:
+                log_event(
+                    logging.getLogger(__name__), "tool_call",
+                    tool=function.__name__, outcome=outcome,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )  # fmt: skip
 
     wrapper.__name__ = function.__name__
     wrapper.__doc__ = function.__doc__
@@ -221,7 +239,7 @@ class BearerTokenMiddleware:
 
     def __init__(self, app: ASGIApp, token: str) -> None:
         self._app = app
-        self._token = token.encode()
+        self._digest = hashlib.sha256(token.encode()).digest()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -229,10 +247,13 @@ class BearerTokenMiddleware:
             return
         header = Request(scope).headers.get("authorization", "")
         scheme, _, supplied = header.partition(" ")
-        # compare_digest takes the same time wherever the first difference is.
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-            supplied.strip().encode(), self._token
-        ):
+        # Comparing fixed-length digests with compare_digest takes the same time wherever the first
+        # difference is, and the token's length does not leak either.
+        matches = hmac.compare_digest(
+            hashlib.sha256(supplied.strip().encode()).digest(), self._digest
+        )
+        if scheme.lower() != "bearer" or not matches:
+            log_event(logging.getLogger(__name__), "auth_failed", logging.WARNING)
             denied = PlainTextResponse(
                 "unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"}
             )
@@ -255,17 +276,36 @@ def require_token(token: str | None) -> str:
     return value
 
 
-def http_app(server: MCPServer, token: str, host: str = "127.0.0.1") -> ASGIApp:
-    """The Streamable HTTP application, with the bearer-token check in front of everything."""
+def http_app(
+    server: MCPServer,
+    token: str,
+    host: str = "127.0.0.1",
+    limits: HttpLimits | None = None,
+    health: Callable[[], bool] | None = None,
+) -> ASGIApp:
+    """The Streamable HTTP application: request ids, /health, size and rate limits, bearer token."""
+    checked = require_token(token)
     app = server.streamable_http_app(host=host)
-    return BearerTokenMiddleware(app, require_token(token))
+    return wrap(
+        app,
+        lambda inner: BearerTokenMiddleware(inner, checked),
+        limits or HttpLimits(),
+        health or (lambda: True),
+    )
 
 
 def serve_stdio(server: MCPServer) -> None:
     server.run("stdio")
 
 
-def serve_http(server: MCPServer, token: str, host: str, port: int) -> None:
+def serve_http(
+    server: MCPServer,
+    token: str,
+    host: str,
+    port: int,
+    limits: HttpLimits | None = None,
+    health: Callable[[], bool] | None = None,
+) -> None:
     import uvicorn
 
     if host not in LOOPBACK_HOSTS:
@@ -274,8 +314,12 @@ def serve_http(server: MCPServer, token: str, host: str, port: int) -> None:
             "only protection, so put TLS in front of it",
             file=sys.stderr,
         )
-    app: Any = http_app(server, token, host)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    app: Any = http_app(server, token, host, limits, health)
+    # Our own middleware writes the access log (with request ids and without query strings).
+    uvicorn.run(
+        app, host=host, port=port, log_level="warning", access_log=False,
+        limit_concurrency=64, timeout_keep_alive=5, h11_max_incomplete_event_size=16 * 1024,
+    )  # fmt: skip
 
 
 __all__ = [

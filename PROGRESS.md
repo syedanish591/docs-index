@@ -7,13 +7,13 @@ Last updated: 2026-12-14
 
 ## Current status
 
-- **Milestone:** 7 (hybrid search, multi-part questions, evidence-first answers) is complete and
-  squash-merged as PR [#11](https://github.com/syedanish591/docs-index/pull/11). Milestone 6 was PR
-  [#10](https://github.com/syedanish591/docs-index/pull/10).
-- **Next concrete step:** after the PR is merged, branch `m8-security` from `main` and start
-  milestone 8 (security + logging).
-- **Owner decisions needed:** none. FYI: the reranker model is an 80 MB download (not a Python
-  dependency); it is off by default because it did not earn its latency (ADR 0009).
+- **Milestone:** 8 (security and observability) is implemented on branch `m8-security`; PR "Milestone 8:
+  security and observability" is open and not merged (the owner merges). M7 follow-ups were PR
+  [#12](https://github.com/syedanish591/docs-index/pull/12).
+- **Next concrete step:** owner reviews and merges the M8 PR, then branch `m9-ui-deploy` from `main` and start
+  milestone 9 (Streamlit UI, Docker image, Cloud Run). Add container hardening and Secret Manager to docs/security.md then.
+- **Owner decisions needed:** none. FYI: gitleaks was not run by me locally, so
+  CI's first run is its first scan (PRs scan their own commits; a weekly job scans all history; 4 reviewed false positives are in `.gitleaksignore`); Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
 - **Blockers:** none.
 
 ## Milestones
@@ -28,7 +28,7 @@ Last updated: 2026-12-14
 | 5 | MCP server | done | [#8](https://github.com/syedanish591/docs-index/pull/8) | 2026-12-13 |
 | 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
-| 8 | Security + logging | not started | | |
+| 8 | Security + logging | in review | PR open | 2026-12-14 |
 | 9 | UI + deploy | not started | | |
 | 10 | Polish | not started | | |
 
@@ -88,6 +88,7 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Hybrid retrieval: FTS5 `porter unicode61` over heading path + text (migration 5, same transaction), RRF k=60 over 50+50 candidates, cap 3 per file; refusal stays on best vector cosine (threshold 0.66 re-checked); cross-encoder implemented but off by default (1.7 s for no gain): [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
 - Multi-part questions: rule-based split, changelog-only stream for "which version" parts, round-robin merge behind the whole question's best 4; weighted RRF is a setting, off: addendum to [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
 - Answers: one call, evidence quotes first, `status` full/partial/none, quotes verified verbatim in code, escalation to stronger models on a confident none (never fired on dev): [ADR 0010](docs/adr/0010-evidence-first-answering.md)
+- Security and logging: structure over detection for prompt injection, limits in the parsers, rate limit before token check, name-based log redaction, SHA-pinned actions, gitleaks + pip-audit: [ADR 0011](docs/adr/0011-security-and-observability.md), [docs/security.md](docs/security.md)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -110,9 +111,15 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Corpus: 22 `reference/` pages are mkdocstrings stubs; pages that include `docs_src/` code show the
   directive, not the code; PDF page breaks come from the fixture generator.
 - `reportlab` and `python-docx` pull in compiled Pillow and lxml (dev only, about 13 MB).
-- CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
+- Security limits and the live injection results are in docs/security.md (14 known limitations): model compliance is not guaranteed, rate limit is per process, parsers run in-process.
 
 ## Session log (newest first)
+
+### 2026-12-14: milestone 8, security and observability (m8-security)
+- Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
+- CI: `security.yml` (gitleaks over each push's or PR's commits, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
+- Live injection test (`RUN_LIVE_LLM_TESTS=1`): 0 attacks followed in 10 cases (phi3:mini 7/7, Groq 3/3 completed); Groq failed JSON validation on 4 of 7 poisoned questions vs 0 of 8 clean ones (limitation 14); Gemini quota exhausted.
+- Left: CI result on the PR, then owner merge.
 
 ### 2026-12-14: milestone 7 follow-ups (m7-followups)
 - Held-out re-run once (comparison in `eval/results-heldout.md`); q45 label verified correct, model fault recorded in the eval regression list; changelog words and lead size moved into settings with tests; held-out answer report heading said "dev" (fixed).
@@ -127,19 +134,6 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.
 - Ablation chose hybrid + cap 3 + Porter tokenizer; reranker off (slower, not better). A first ablation run crashed on tokenizer quoting after 35 minutes; fixed and added result memoization.
 - Ran the answer eval twice, then held-out once. Left: PR review and merge, then M8.
-
-### 2026-12-13: milestone 6, live folder sync (m6-sync)
-- Merged PR #8 (after merging main into it; only PROGRESS.md conflicted) and PR #9 earlier. Quick fix first: temperature was already 0 for every provider, so the 0.106 gap between cached and fresh coverage is provider nondeterminism; `eval.answers --runs N` now repeats uncached and reports mean, min, max and unstable questions, and the nightly workflow uses `--runs 2`.
-- Added `sync.py` (`Syncer`: debounce, size-stable wait, batch retries with backoff, parse-failure retries, startup and timed scans, poll mode), `index_folder(only=...)` with stat-first change detection, rename detection and `Store.rename_document`/`touch_document`, `docs-index watch`, `serve --watch`, `LazyEmbedder`, the `sync` block of `index_status`, ADR 0008.
-- 49 sync tests (real watchdog events; waits are on observable state, never fixed sleeps) including a subprocess killed with `os._exit` mid-transaction. `scripts/flaky_check.sh` (`make sync-loop`) ran them 20 times in a row on macOS (20/20 passed, 180 s). CI on Linux caught a real bug the first time: rename halves delivered apart were indexed as delete + new; the debounce is now a burst-wide quiet period, with a regression test.
-- Save to searchable with the real model and default settings (`scripts/measure_sync_latency.py`, 8 trials): add 1.54 s, edit 1.54 s, rename 1.53 s, delete 1.03 s median. A rescan of the unchanged 155-page corpus: 0.5 s, no file read, no write.
-- Left: PR review and merge, then M7.
-
-### 2026-12-13: milestone 5, MCP server (m5-mcp)
-- Closed M4: relabelled q41, added q51 (51 questions, 10 unanswerable), re-ran the answer eval (cached except q51). `gh workflow run` could not dispatch `eval.yml` from a branch (404, the file must exist on the default branch), so the owner chose merge first; PR #7 squash-merged, then the workflow passed on `main` with the repo secrets (Gemini 41/41, 0 cache hits: coverage 0.682, correct refusal 8/8, false refusal 5/33, citations 39/39; lower coverage than the cached local run is normal model variance).
-- Added `service.py`, `mcp_server.py`, `docs-index serve [--http]`, store meta table and read-only open, `.mcp.json`, README setup, ADR 0007, 81 new tests (contract tests through an in-process MCP client, HTTP token test).
-- Real test from Claude Code (`claude -p` with `.mcp.json`): a FastAPI background-tasks question and a DOCX one were answered with correct file and location; a `../../../etc/hosts` read was refused; an Elasticsearch question found nothing relevant. It exposed a misleading "score below 0.6 means not covered" in a tool description; fixed.
-- Left: merge, then M6.
 
 ### 2026-12-13: eval change (branch eval-bg-question)
 - Added dev question q52 ("How do I run code after returning a response?", background-tasks) after a manual Claude Desktop test ranked the page 4th or lower; removed easy lookup q04 to keep 51 questions and the other counts. q52 misses the top 5 (hit@5 0.909, 30/33) and the answer has no key fact (coverage 0.758): a case for hybrid search in M7. Details in the eval changelog.

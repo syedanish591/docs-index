@@ -26,6 +26,7 @@ from docs_index.indexer import IndexReport, index_folder
 from docs_index.llm import DEFAULT_CACHE as LLM_CACHE
 from docs_index.llm import AllProvidersFailed, ResponseCache, build_chain
 from docs_index.models import DocumentType
+from docs_index.observability import configure_logging, register_secret
 from docs_index.rerank import FastReranker
 from docs_index.search import Filters, ModelMismatchError, SearchHit, search
 from docs_index.settings import Settings
@@ -355,7 +356,10 @@ def _serve(args: argparse.Namespace) -> int:
         print(f"error: {args.root} is not a folder", file=sys.stderr)
         return 2
     # stdout belongs to the protocol on stdio: log to stderr only.
-    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    configure_logging(settings.log_format, getattr(logging, settings.log_level))
+    register_secret(token)
+    for key in (settings.gemini_api_key, settings.groq_api_key):
+        register_secret(key.get_secret_value() if key else None)
     model, model_dir = args.model, DEFAULT_MODEL_DIR
     shared = LazyEmbedder(model, lambda: FastEmbedder(model, model_dir))
     syncer: Syncer | None = None
@@ -393,7 +397,12 @@ def _serve(args: argparse.Namespace) -> int:
     try:
         if args.http:
             serve_http(
-                server, token, args.host or settings.mcp_host, args.port or settings.mcp_port
+                server,
+                token,
+                args.host or settings.mcp_host,
+                args.port or settings.mcp_port,
+                settings.http_limits(),
+                service.healthy,
             )
         else:
             serve_stdio(server)

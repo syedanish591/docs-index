@@ -10,6 +10,7 @@ from __future__ import annotations
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from docs_index.http_layer import HttpLimits
 from docs_index.rerank import DEFAULT_RERANK_MODEL
 from docs_index.search import CHANGELOG_WORDS, DEFAULT_WHOLE_LEAD, SearchOptions
 
@@ -68,6 +69,16 @@ class Settings(BaseSettings):
     mcp_token: SecretStr | None = None
     mcp_host: str = "127.0.0.1"
     mcp_port: int = Field(default=8765, ge=1, le=65535)
+    # HTTP protection (docs/security.md). One client is one peer address; set TRUST_FORWARDED_FOR
+    # only behind a proxy that appends the real address (Cloud Run does).
+    http_max_body_bytes: int = Field(default=64 * 1024, ge=1024, le=10 * 1024 * 1024)
+    http_requests_per_minute: float = Field(default=120.0, gt=0)
+    http_rate_burst: int = Field(default=30, ge=1)
+    trust_forwarded_for: bool = False
+
+    # "json" (one object per line, for servers) or "text" (for reading in a terminal).
+    log_format: str = Field(default="json", pattern="^(json|text)$")
+    log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR)$")
 
     refusal_threshold: float = Field(default=DEFAULT_REFUSAL_THRESHOLD, ge=-1, le=1)
 
@@ -90,6 +101,14 @@ class Settings(BaseSettings):
     escalation_enabled: bool = True
     escalation_min_similarity: float = Field(default=DEFAULT_ESCALATION_SIMILARITY, ge=0, le=1)
     escalation_min_coverage: float = Field(default=DEFAULT_ESCALATION_COVERAGE, ge=0, le=1)
+
+    def http_limits(self) -> HttpLimits:
+        return HttpLimits(
+            max_body_bytes=self.http_max_body_bytes,
+            requests_per_minute=self.http_requests_per_minute,
+            burst=self.http_rate_burst,
+            trust_forwarded_for=self.trust_forwarded_for,
+        )
 
     def search_options(self) -> SearchOptions:
         """The search pipeline these settings describe."""

@@ -1,4 +1,4 @@
-.PHONY: sync-loop install index serve app test eval tune-threshold docker lint typecheck fmt check
+.PHONY: audit sync-loop install index serve app test eval tune-threshold docker lint typecheck fmt check
 
 install:
 	uv sync
@@ -39,5 +39,9 @@ typecheck:
 fmt:
 	uv run ruff check --fix .
 	uv run ruff format .
+
+audit:
+	uv export --locked --no-emit-project --no-hashes -o .docs-index/requirements-audit.txt
+	uvx pip-audit==2.10.1 -r .docs-index/requirements-audit.txt --no-deps --disable-pip --strict
 
 check: lint typecheck test
