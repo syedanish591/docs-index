@@ -8,10 +8,11 @@ import statistics
 import sys
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from docs_index import __version__
-from docs_index.answer import Answer, answer_question
+from docs_index.answer import Answer, EscalationPolicy, answer_question
 from docs_index.chunker import DEFAULT_CONFIG, ChunkConfig
 from docs_index.embeddings import (
     DEFAULT_CACHE,
@@ -26,7 +27,7 @@ from docs_index.llm import DEFAULT_CACHE as LLM_CACHE
 from docs_index.llm import AllProvidersFailed, ResponseCache, build_chain
 from docs_index.models import DocumentType
 from docs_index.rerank import FastReranker
-from docs_index.search import Filters, ModelMismatchError, SearchHit, SearchOptions, search
+from docs_index.search import Filters, ModelMismatchError, SearchHit, search
 from docs_index.settings import Settings
 from docs_index.store import Store
 from docs_index.sync import Syncer, SyncOptions
@@ -272,7 +273,7 @@ def _search(args: argparse.Namespace) -> int:
         args.path_prefix, frozenset(DocumentType(t) for t in args.type) if args.type else None
     )
     settings = Settings()
-    options = SearchOptions(mode=args.mode)
+    options = replace(settings.search_options(), mode=args.mode)
     reranker = None if args.no_rerank else _reranker(settings)
     store = Store.open(args.db)
     try:
@@ -383,6 +384,7 @@ def _serve(args: argparse.Namespace) -> int:
         reranker_factory=(
             (lambda: FastReranker(rerank_model, model_dir)) if settings.rerank_enabled else None
         ),
+        search_options=settings.search_options(),
     )
     threading.Thread(target=service.warm_up, daemon=True).start()
     server = build_server(service)
@@ -414,6 +416,12 @@ def _ask(args: argparse.Namespace) -> int:
     settings = Settings()
     threshold = settings.refusal_threshold if args.threshold is None else args.threshold
     cache = ResponseCache(LLM_CACHE) if args.cache else None
+    strong = build_chain(settings, cache, strong=True) if settings.escalation_enabled else None
+    if strong is not None and not strong.providers:
+        strong = None
+    escalation = EscalationPolicy(
+        settings.escalation_min_similarity, settings.escalation_min_coverage
+    )
     store = Store.open(args.db)
     try:
         answer = answer_question(
@@ -423,6 +431,9 @@ def _ask(args: argparse.Namespace) -> int:
             build_chain(settings, cache),
             threshold=threshold,
             reranker=_reranker(settings),
+            options=settings.search_options(),
+            strong_llm=strong,
+            escalation=escalation,
         )
     except (ValueError, ModelMismatchError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -438,8 +449,9 @@ def _ask(args: argparse.Namespace) -> int:
     source = f"{answer.provider} ({answer.model})" if answer.provider else "no LLM call"
     note = f"reason: {answer.reason}, " if answer.reason else ""
     print(
-        f"\n[{note}best retrieval score {answer.top_score:.3f}; answered by {source}"
-        f"{', cached' if answer.cached else ''}]",
+        f"\n[{note}status {answer.status}, best retrieval score {answer.top_score:.3f}; "
+        f"answered by {source}, {answer.llm_calls} LLM call(s)"
+        f"{', escalated' if answer.escalated else ''}{', cached' if answer.cached else ''}]",
         file=sys.stderr,
     )
     return 0

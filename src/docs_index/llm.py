@@ -303,20 +303,30 @@ def build_chain(
     settings: Settings,
     cache: ResponseCache | None = None,
     client: httpx.Client | None = None,
+    *,
+    strong: bool = False,
 ) -> FallbackChain:
-    """The configured providers in order; Gemini and Groq are skipped when they have no key."""
+    """The configured providers in order; Gemini and Groq are skipped when they have no key.
+
+    ``strong`` builds the chain used for the one escalation retry: the same providers with their
+    stronger models, and no local Ollama model (it is the weakest, not a stronger second opinion).
+    """
     s = settings
+    gemini_model = s.gemini_strong_model if strong else s.gemini_model
+    groq_model = s.groq_strong_model if strong else s.groq_model
     # name -> (base url, model, key or None, timeout, minimum seconds between requests)
     table: dict[str, tuple[str, str, SecretStr | None, float, float]] = {
-        "gemini": (s.gemini_base_url, s.gemini_model, s.gemini_api_key, s.llm_timeout_seconds,
+        "gemini": (s.gemini_base_url, gemini_model, s.gemini_api_key, s.llm_timeout_seconds,
                    s.gemini_min_interval_seconds),
-        "groq": (s.groq_base_url, s.groq_model, s.groq_api_key, s.llm_timeout_seconds,
+        "groq": (s.groq_base_url, groq_model, s.groq_api_key, s.llm_timeout_seconds,
                  s.groq_min_interval_seconds),
         "ollama": (s.ollama_base_url, s.ollama_model, None, s.ollama_timeout_seconds,
                    s.ollama_min_interval_seconds),
     }  # fmt: skip
     providers: list[LLMProvider] = []
     for name in s.llm_providers:
+        if strong and name == "ollama":
+            continue
         if name not in table:
             raise ValueError(f"unknown LLM provider {name!r}; expected one of {sorted(table)}")
         url, model, key, timeout, interval = table[name]
