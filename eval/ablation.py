@@ -151,11 +151,13 @@ def heading_weight(value: float) -> Iterator[None]:
         store_module.HEADING_WEIGHT = before
 
 
-def build_sections(db: Path, questions: Sequence[Question], corpus: Path) -> str:
+def build_sections(
+    db: Path, questions: Sequence[Question], corpus: Path, only: str | None = None
+) -> str:
     embedder = FastEmbedder(DEFAULT_MODEL, DEFAULT_MODEL_DIR)
     small = FastReranker(DEFAULT_RERANK_MODEL, DEFAULT_MODEL_DIR)
     store = Store.open(db)
-    base = SearchOptions(per_document=None, use_reranker=False)
+    base = SearchOptions(per_document=None, use_reranker=False, decompose=False)
 
     memo: dict[tuple[int, SearchOptions, str | None, float], Row] = {}
 
@@ -167,6 +169,28 @@ def build_sections(db: Path, questions: Sequence[Question], corpus: Path) -> str
             print(f"  {label}", flush=True)
             memo[key] = run_config(label, s, embedder, reranker, options, questions, corpus)
         return replace(memo[key], label=label)
+
+    capped = replace(base, per_document=3)
+    parts = replace(capped, decompose=True, keep_whole=False, changelog_stream=False)
+    chosen = replace(capped, decompose=True)  # keep_whole, whole_lead 4 and changelog on
+    decomposition = [
+        row("hybrid + cap 3 (milestone 7)", capped),
+        row("weighted RRF, vector 1.5", replace(capped, vector_weight=1.5)),
+        row("weighted RRF, vector 2", replace(capped, vector_weight=2.0)),
+        row("weighted RRF, vector 3", replace(capped, vector_weight=3.0)),
+        row("decomposition, parts only (round-robin)", parts),
+        row("decomposition + changelog stream", replace(parts, changelog_stream=True)),
+        row(
+            "+ whole question as a stream",
+            replace(parts, changelog_stream=True, keep_whole=True, whole_lead=0),
+        ),
+        row("+ whole question's best 4 first (chosen)", chosen),
+        row("chosen + weighted RRF, vector 1.5", replace(chosen, vector_weight=1.5)),
+        row("chosen + weighted RRF, vector 2", replace(chosen, vector_weight=2.0)),
+    ]
+    multi = "#### Multi-part questions: weighted RRF and decomposition (cap 3, no reranker)\n\n"
+    if only == "decomposition":
+        return multi + render_rows(decomposition)
 
     components = [
         row("vector only (milestone 3)", replace(base, mode="vector")),
@@ -187,6 +211,8 @@ def build_sections(db: Path, questions: Sequence[Question], corpus: Path) -> str
         "#### Components (dev questions)",
         "",
         render_rows(components),
+        "",
+        multi + render_rows(decomposition),
     ]
 
     tokenizers = [
@@ -251,11 +277,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--no-write", action="store_true")
+    parser.add_argument("--only", choices=["decomposition"], help="run one group, print only")
     args = parser.parse_args(argv)
     questions = [q for q in load_questions(args.questions) if not q.held_out]
-    body = build_sections(args.db, questions, args.corpus)
+    body = build_sections(args.db, questions, args.corpus, args.only)
     print(body)
-    if not args.no_write:
+    if not args.no_write and not args.only:
         text = args.out.read_text(encoding="utf-8")
         if ABLATION_START not in text:  # first run: add the section above the notes
             heading = (

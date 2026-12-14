@@ -83,6 +83,13 @@ HISTORY = [
     "so it is a real case the dev set did not cover. q04 is replaced so the totals stay balanced "
     "(51 questions, 10 unanswerable, 10 multi-document, 10 held out; dev 41: 33 answerable, "
     "8 unanswerable). Scores before and after are not comparable. |",
+    "| 2026-12-14 | q53 to q60 added (multi-document, each a release-notes entry plus the "
+    "page that documents the feature); q07, q10, q13, q16, q17, q18, q20, q28 removed "
+    "(single-document questions that ranked first with every search mode) | Dev multi- "
+    "document questions go from 8 to 16 so a change of 1 question moves the rate by 0.06 "
+    "instead of 0.125. Totals stay 51 (dev 41: 33 answerable, 8 unanswerable; 18 multi- "
+    "document, 10 held-out). Scores before and after are not comparable; the ablation reruns "
+    "every setup on the new set. |",
 ]
 
 
