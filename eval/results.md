@@ -1,16 +1,16 @@
 # Evaluation results
 
-Search under test: **semantic search, BAAI/bge-small-en-v1.5**
+Search under test: **hybrid search (FTS5 keyword + BAAI/bge-small-en-v1.5, RRF, cap 3 per file)**
 Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`).
 
 ## Dev questions (41: 33 answerable, 8 unanswerable)
 
 | Metric | Value |
 |---|---|
-| Hit rate @5 (correct file) | 0.909 (30/33) |
-| Location hit @5 (correct file and page/section) | 0.727 (24/33) |
-| MRR @10 | 0.849 (over 33 answerable) |
-| Multi-document, all files in top 5 | 0.875 (7/8) |
+| Hit rate @5 (correct file) | 0.939 (31/33) |
+| Location hit @5 (correct file and page/section) | 0.879 (29/33) |
+| MRR @10 | 0.847 (over 33 answerable) |
+| Multi-document, all files in top 5 | 0.500 (4/8) |
 | Multi-document, all locations in top 5 | 0.375 (3/8) |
 | Citation validity | 1.000 (205/205) |
 | Correct refusal rate | 0.000 (0/8) |
@@ -20,16 +20,16 @@ Corpus: `corpus/`, 156 documents (FastAPI 0.168.0 docs, see `corpus/SOURCES.md`)
 |---|---|
 | changes | 1.000 (11/11) |
 | howto | 0.875 (14/16) |
-| lookup | 0.833 (5/6) |
+| lookup | 1.000 (6/6) |
 
 | Question wording | Hit rate @5 |
 |---|---|
-| direct (source wording) | 0.955 (21/22) |
+| direct (source wording) | 1.000 (22/22) |
 | paraphrase (plain wording) | 0.818 (9/11) |
 
-Missed (no expected file in top 5): q09, q21, q52
+Missed (no expected file in top 5): q21, q22
 
-Location missed (no hit at an expected page/section in top 5): q09, q19, q21, q25, q29, q30, q31, q32, q52
+Location missed (no hit at an expected page/section in top 5): q19, q21, q22, q31
 
 Answered but should refuse: q42, q44, q45, q46, q48, q49, q50, q51
 
@@ -61,6 +61,70 @@ BM25 over the same chunks (keyword baseline):
 | bge-800 | 2074 | 0.844 | 0.780 | 0.952 | 0.636 | 0.625 |
 | bge-min0 | 2215 | 0.844 | 0.773 | 0.952 | 0.636 | 0.750 |
 
+## Retrieval ablation (dev questions only)
+
+Written by `python -m eval.ablation`; reasoning and the chosen pipeline: ADR 0009.
+
+<!-- ablation:start -->
+#### Components (dev questions)
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| vector only (milestone 3) | 0.909 (30/33) | 0.849 | 0.727 (24/33) | 0.955 | 0.818 | 0.875 / 0.375 | 32 | 14 / 16 ms |
+| keyword only (FTS5 BM25) | 0.909 (30/33) | 0.813 | 0.818 (27/33) | 1.000 | 0.727 | 0.500 / 0.250 | 5 | 30 / 31 ms |
+| hybrid (RRF) | 0.939 (31/33) | 0.842 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 21 / 31 ms |
+| hybrid + cap 3 per file | 0.939 (31/33) | 0.847 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 21 / 31 ms |
+| vector + rerank top 30 | 0.879 (29/33) | 0.843 | 0.758 (25/33) | 0.909 | 0.818 | 0.625 / 0.375 | 32 | 1602 / 1663 ms |
+| hybrid + cap + rerank top 30 | 0.879 (29/33) | 0.836 | 0.758 (25/33) | 0.909 | 0.818 | 0.750 / 0.375 | 2 | 1684 / 1999 ms |
+| hybrid + cap + rerank top 20 | 0.909 (30/33) | 0.839 | 0.758 (25/33) | 0.955 | 0.818 | 0.750 / 0.375 | 2 | 1082 / 1386 ms |
+
+#### FTS5 tokenizer
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| keyword only, unicode61 | 0.879 (29/33) | 0.797 | 0.788 (26/33) | 0.955 | 0.727 | 0.625 / 0.250 | 3 | 35 / 36 ms |
+| keyword only, unicode61, keeps `.` and `_` in tokens | 0.848 (28/33) | 0.761 | 0.758 (25/33) | 0.955 | 0.636 | 0.500 / 0.125 | 4 | 33 / 35 ms |
+| keyword only, porter + unicode61 | 0.909 (30/33) | 0.813 | 0.818 (27/33) | 1.000 | 0.727 | 0.500 / 0.250 | 5 | 34 / 37 ms |
+| keyword only, porter + unicode61, keeps `.` and `_` | 0.848 (28/33) | 0.722 | 0.697 (23/33) | 0.955 | 0.636 | 0.625 / 0.375 | 7 | 33 / 35 ms |
+| hybrid, unicode61 | 0.939 (31/33) | 0.811 | 0.848 (28/33) | 0.955 | 0.909 | 0.500 / 0.250 | 7 | 23 / 35 ms |
+| hybrid, unicode61, keeps `.` and `_` in tokens | 0.939 (31/33) | 0.788 | 0.818 (27/33) | 0.955 | 0.909 | 0.500 / 0.250 | 7 | 23 / 36 ms |
+| hybrid, porter + unicode61 | 0.939 (31/33) | 0.847 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 23 / 36 ms |
+| hybrid, porter + unicode61, keeps `.` and `_` | 0.909 (30/33) | 0.821 | 0.727 (24/33) | 0.955 | 0.818 | 0.625 / 0.375 | 7 | 23 / 36 ms |
+
+#### Heading weight in BM25
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| hybrid + cap, heading weight 1 (default) | 0.939 (31/33) | 0.847 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 21 / 31 ms |
+| hybrid + cap, heading weight 2 | 0.939 (31/33) | 0.847 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 24 / 37 ms |
+
+#### Per-file cap
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| hybrid, no cap | 0.939 (31/33) | 0.842 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 21 / 31 ms |
+| hybrid, cap 4 | 0.939 (31/33) | 0.846 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 24 / 38 ms |
+| hybrid, cap 3 | 0.939 (31/33) | 0.847 | 0.879 (29/33) | 1.000 | 0.818 | 0.500 / 0.375 | 5 | 21 / 31 ms |
+| hybrid, cap 2 | 0.970 (32/33) | 0.848 | 0.848 (28/33) | 1.000 | 0.909 | 0.625 / 0.375 | 5 | 24 / 37 ms |
+| hybrid, cap 1 | 0.970 (32/33) | 0.855 | 0.788 (26/33) | 1.000 | 0.909 | 0.625 / 0.375 | 5 | 34 / 36 ms |
+
+#### Rerank pool size
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| hybrid + cap + rerank top 10 | 0.909 (30/33) | 0.844 | 0.758 (25/33) | 0.955 | 0.818 | 0.500 / 0.375 | 2 | 442 / 623 ms |
+| hybrid + cap + rerank top 20 | 0.909 (30/33) | 0.839 | 0.758 (25/33) | 0.955 | 0.818 | 0.750 / 0.375 | 2 | 1082 / 1386 ms |
+| hybrid + cap + rerank top 30 | 0.879 (29/33) | 0.836 | 0.758 (25/33) | 0.909 | 0.818 | 0.750 / 0.375 | 2 | 1684 / 1999 ms |
+| hybrid + cap + rerank top 50 | 0.879 (29/33) | 0.829 | 0.758 (25/33) | 0.909 | 0.818 | 0.750 / 0.375 | 2 | 3436 / 4683 ms |
+
+#### Cross-encoder
+
+| Setup | Hit@5 | MRR@10 | Location hit@5 | Direct hit@5 | Paraphrase hit@5 | Multi-doc (files / locations) | q52 rank | Query p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| hybrid + cap + rerank top 30, ms-marco-MiniLM-L-6-v2 | 0.879 (29/33) | 0.836 | 0.758 (25/33) | 0.909 | 0.818 | 0.750 / 0.375 | 2 | 1684 / 1999 ms |
+| hybrid + cap + rerank top 30, ms-marco-MiniLM-L-12-v2 | 0.909 (30/33) | 0.839 | 0.788 (26/33) | 0.955 | 0.818 | 0.750 / 0.375 | 2 | 3798 / 4292 ms |
+<!-- ablation:end -->
+
 ## Notes
 
 - Citation validity is strict: a citation needs a file that exists and a location (heading path, page or paragraph) that resolves inside it. A search that cites files only scores 0.
@@ -90,27 +154,43 @@ not comparable question for question.
 <!-- answers:start -->
 ## Answer evaluation (dev questions: 33 answerable, 8 unanswerable)
 
-System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b) -> ollama (phi3:mini), BAAI/bge-small-en-v1.5**, refusal threshold 0.66 on the best retrieval score. Key facts are matched by normalised text (`eval/facts.py`), with no LLM judge. Latency is the LLM time only; a cached reply keeps the latency it was first measured with.
+System under test: **gemini (gemini-3.5-flash-lite) -> groq (openai/gpt-oss-20b) -> ollama (phi3:mini), BAAI/bge-small-en-v1.5, no reranker**, refusal threshold 0.66 on the best retrieval score. Key facts are matched by normalised text (`eval/facts.py`), with no LLM judge. Latency is the LLM time only; a cached reply keeps the latency it was first measured with.
 
 | Metric | Value |
 |---|---|
-| Key-fact coverage (answerable; a refusal scores 0) | 0.758 |
-| Key-fact coverage, answered questions only | 0.862 |
-| Answers with every key fact | 0.697 (23/33) |
-| Citation validity | 1.000 (42/42) |
-| Answers citing an expected file | 0.966 (28/29) |
-| Answers citing an expected page/section | 0.828 (24/29) |
-| Correct refusal (unanswerable questions) | 1.000 (8/8) |
-| False refusal (answerable questions) | 0.121 (4/33) |
-| LLM latency, median / p95 | 0.8s / 1.2s |
+| Key-fact coverage (answerable; a refusal scores 0) | 0.652 |
+| Key-fact coverage, answered questions only | 0.768 |
+| Answers with every key fact | 0.606 (20/33) |
+| Citation validity | 1.000 (39/39) |
+| Answers citing an expected file | 0.929 (26/28) |
+| Answers citing an expected page/section | 0.857 (24/28) |
+| Correct refusal (unanswerable questions) | 0.875 (7/8) |
+| False refusal (answerable questions) | 0.152 (5/33) |
+| LLM latency, median / p95 | 1.2s / 1.6s |
 | Answered by | gemini 41 |
-| Replies served from the cache | 41/41 |
+| Replies served from the cache | 0/41 |
 
 | Refusal reasons | Unanswerable (correct) | Answerable (false) |
 |---|---|---|
-| model_not_found | 8 | 4 |
+| model_not_found | 7 | 5 |
 
-Refused but answerable: q21, q25, q29, q30
+Answered but should refuse: q45
 
-Answered but missing a key fact: q31 (0.00), q32 (0.50), q33 (0.50), q37 (0.50), q39 (0.50), q52 (0.00)
+Refused but answerable: q19, q21, q22, q36, q41
+
+Answered but missing a key fact: q10 (0.00), q11 (0.00), q12 (0.50), q15 (0.00), q29 (0.00), q31 (0.00), q37 (0.50), q39 (0.50)
+
+### Mean and spread over 2 fresh runs (no cache)
+
+Temperature is 0, but providers are still not deterministic; the spread is the noise to expect between two runs of the same code.
+
+| Metric | Mean | Min | Max | Spread (max - min) |
+|---|---|---|---|---|
+| Key-fact coverage | 0.682 | 0.652 | 0.712 | 0.061 |
+| Answers with every key fact | 0.652 | 0.606 | 0.697 | 0.091 |
+| Correct refusal | 0.938 | 0.875 | 1.000 | 0.125 |
+| False refusal | 0.152 | 0.152 | 0.152 | 0.000 |
+| Citation validity | 1.000 | 1.000 | 1.000 | 0.000 |
+
+Questions whose result changed between runs: q10, q12, q41
 <!-- answers:end -->

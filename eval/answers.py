@@ -36,6 +36,7 @@ from pathlib import Path
 from docs_index.answer import Answer, answer_question
 from docs_index.embeddings import DEFAULT_MODEL, DEFAULT_MODEL_DIR, FastEmbedder
 from docs_index.llm import DEFAULT_CACHE, AllProvidersFailed, ResponseCache, build_chain
+from docs_index.rerank import FastReranker
 from docs_index.settings import Settings
 from docs_index.store import Store
 from eval.facts import coverage
@@ -334,14 +335,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     store, embedder = Store.open(args.db), FastEmbedder(DEFAULT_MODEL, DEFAULT_MODEL_DIR)
+    reranker = (
+        FastReranker(settings.rerank_model, DEFAULT_MODEL_DIR) if settings.rerank_enabled else None
+    )
     label = " -> ".join(f"{p.name} ({p.model})" for p in chain.providers) + f", {DEFAULT_MODEL}"
+    label += f" + {settings.rerank_model}" if reranker else ", no reranker"
     reports: list[AnswerReport] = []
     try:
         for _ in range(args.runs):
             reports.append(
                 evaluate_answers(
                     questions,
-                    lambda text: answer_question(text, store, embedder, chain, threshold=threshold),
+                    lambda text: answer_question(
+                        text, store, embedder, chain, threshold=threshold, reranker=reranker
+                    ),
                     args.corpus,
                     label,
                     progress=lambda line: print(line, file=sys.stderr, flush=True),

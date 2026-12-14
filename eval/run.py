@@ -292,6 +292,7 @@ def render_markdown(
     corpus: Path,
     comparison: str | None = None,
     answers: str | None = None,
+    ablation: str | None = None,
 ) -> str:
     documents = sum(1 for p in corpus.rglob("*") if p.suffix in {".md", ".pdf", ".docx"})
     parts = [
@@ -322,6 +323,17 @@ def render_markdown(
             "",
             comparison,
         ]
+    if ablation:
+        parts += [
+            "## Retrieval ablation (dev questions only)",
+            "",
+            "Written by `python -m eval.ablation`; reasoning and the chosen pipeline: ADR 0009.",
+            "",
+            ABLATION_START,
+            ablation.strip(),
+            ABLATION_END,
+            "",
+        ]
     parts += [
         "## Notes",
         "",
@@ -342,16 +354,32 @@ def render_markdown(
     return "\n".join(parts)
 
 
+ABLATION_START = "<!-- ablation:start -->"
+ABLATION_END = "<!-- ablation:end -->"
 ANSWERS_START = "<!-- answers:start -->"
 ANSWERS_END = "<!-- answers:end -->"
 
 
-def extract_answers_section(text: str) -> str | None:
-    """The answer-evaluation block written by ``eval.answers``, so a retrieval run keeps it."""
-    start, end = text.find(ANSWERS_START), text.find(ANSWERS_END)
+def extract_section(text: str, start_marker: str, end_marker: str) -> str | None:
+    """The block between two markers, so a retrieval run keeps what other scripts wrote."""
+    start, end = text.find(start_marker), text.find(end_marker)
     if start < 0 or end < start:
         return None
-    return text[start + len(ANSWERS_START) : end].strip()
+    return text[start + len(start_marker) : end].strip()
+
+
+def extract_answers_section(text: str) -> str | None:
+    """The answer-evaluation block written by ``eval.answers``."""
+    return extract_section(text, ANSWERS_START, ANSWERS_END)
+
+
+def replace_section(text: str, start_marker: str, end_marker: str, body: str) -> str:
+    """Put ``body`` between the markers (adding them at the end if missing)."""
+    block = f"{start_marker}\n{body.strip()}\n{end_marker}"
+    start, end = text.find(start_marker), text.find(end_marker)
+    if start >= 0 and end > start:
+        return text[:start] + block + text[end + len(end_marker) :]
+    return text.rstrip("\n") + "\n\n" + block + "\n"
 
 
 def render_heldout_run(report: Report, corpus: Path) -> str:
@@ -391,7 +419,7 @@ def load_search(spec: str) -> SearchFn:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute retrieval metrics.")
-    parser.add_argument("--search", help="package.module:function; default is semantic search")
+    parser.add_argument("--search", help="package.module:function; default is the full pipeline")
     parser.add_argument("--bm25", action="store_true", help="use the chunk-level BM25 baseline")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="index for the chunk baseline")
     parser.add_argument(
@@ -420,9 +448,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         search, label = ChunkBM25(args.db), "baseline: chunk-level BM25 over the stored chunks"
     else:
         from docs_index.embeddings import DEFAULT_MODEL
-        from eval.semantic import semantic_search
+        from docs_index.settings import Settings
+        from eval.pipeline import default_search
 
-        search, label = semantic_search(args.db), f"semantic search, {DEFAULT_MODEL}"
+        search = default_search(args.db)
+        settings = Settings()
+        label = f"hybrid search (FTS5 keyword + {DEFAULT_MODEL}, RRF, cap 3 per file)"
+        if settings.rerank_enabled:
+            label += f" + {settings.rerank_model} rerank"
 
     questions = load_questions(args.questions)
     dev = evaluate([q for q in questions if not q.held_out], search, args.corpus, label)
@@ -432,6 +465,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.corpus,
         COMPARISON.read_text(encoding="utf-8") if COMPARISON.exists() else None,
         extract_answers_section(existing),
+        extract_section(existing, ABLATION_START, ABLATION_END),
     )
     args.out.write_text(text, encoding="utf-8")
     if args.include_held_out:
