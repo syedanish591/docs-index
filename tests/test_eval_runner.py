@@ -60,7 +60,7 @@ def test_oracle_scores_perfectly() -> None:
     assert report.unanswerable == 10
     assert report.hit_rate == 1.0
     assert report.mrr == 1.0
-    assert report.multi_doc == 10
+    assert report.multi_doc == 18
     assert report.multi_doc_rate == 1.0
     assert report.citation_validity == 1.0
     assert report.correct_refusal_rate == 1.0
