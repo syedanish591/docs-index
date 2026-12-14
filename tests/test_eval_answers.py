@@ -13,6 +13,7 @@ from eval.answers import (
     main,
     merge_into_results,
     render_answers,
+    render_spread,
 )
 from eval.facts import content_words, coverage, fact_covered
 from eval.questions import Question
@@ -135,6 +136,21 @@ def test_a_failing_provider_chain_is_reported_not_counted() -> None:
     assert "gemini: down" in render_answers(report, 0.5)
 
 
+def test_spread_reports_mean_min_max_and_unstable_questions() -> None:
+    questions = [
+        question(id="a", key_facts=("CORSMiddleware",)),
+        question(id="b", key_facts=("CORSMiddleware",)),
+    ]
+    good = evaluate_answers(questions, lambda _q: cited(), CORPUS)
+    answers = iter([refused("low_score"), cited()])
+    worse = evaluate_answers(questions, lambda _q: next(answers), CORPUS)
+    text = render_spread([good, worse])
+    assert "over 2 fresh runs" in text
+    assert "| False refusal | 0.250 | 0.000 | 0.500 | 0.500 |" in text
+    assert "result changed between runs: a" in text
+    assert "result changed between runs: none" in render_spread([good, good])
+
+
 def test_render_answers_lists_every_metric_and_the_failures() -> None:
     answers = iter([refused("low_score"), cited()])
     report = evaluate_answers(
@@ -225,6 +241,12 @@ def test_main_end_to_end_with_a_fake_model_and_provider(
     assert main([*base, "--out", str(out), "--threshold", "0.1"]) == 0
     assert len(llm.calls) == 1  # the second run came from the cache
     assert "Replies served from the cache | 1/1" in out.read_text(encoding="utf-8")
+    calls = len(llm.calls)
+    assert main([*base, "--runs", "2", "--out", str(out), "--threshold", "0.1"]) == 0
+    assert len(llm.calls) == calls + 2  # repeated runs never use the cache
+    assert "Mean and spread over 2 fresh runs" in out.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main([*base, "--runs", "0"])
     assert main([*base, "--limit", "1", "--out", str(tmp_path / "limited.md")]) == 0
     assert not (tmp_path / "limited.md").exists()  # a limited run never writes results
 

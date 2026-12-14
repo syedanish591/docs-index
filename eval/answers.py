@@ -249,6 +249,36 @@ def render_answers(report: AnswerReport, threshold: float) -> str:
     return "\n".join(lines)
 
 
+def render_spread(reports: Sequence[AnswerReport]) -> str:
+    """Mean and spread of the headline numbers over repeated fresh runs."""
+    metrics: list[tuple[str, Callable[[AnswerReport], float]]] = [
+        ("Key-fact coverage", lambda r: r.coverage),
+        ("Answers with every key fact", lambda r: _ratio(r.fully_covered, r.answerable)),
+        ("Correct refusal", lambda r: r.correct_refusal_rate),
+        ("False refusal", lambda r: r.false_refusal_rate),
+        ("Citation validity", lambda r: _ratio(r.valid_citations, r.citations)),
+    ]
+    lines = [
+        f"### Mean and spread over {len(reports)} fresh runs (no cache)",
+        "",
+        "Temperature is 0, but providers are still not deterministic; the spread is the "
+        "noise to expect between two runs of the same code.",
+        "",
+        "| Metric | Mean | Min | Max | Spread (max - min) |",
+        "|---|---|---|---|---|",
+    ]
+    for name, value in metrics:
+        values = [value(r) for r in reports]
+        lines.append(
+            f"| {name} | {statistics.mean(values):.3f} | {min(values):.3f} | {max(values):.3f} "
+            f"| {max(values) - min(values):.3f} |"
+        )
+    flagged = [set(r.wrongly_refused) | {i.split()[0] for i in r.incomplete} for r in reports]
+    unstable = sorted(set().union(*flagged) - set.intersection(*flagged))
+    lines += ["", "Questions whose result changed between runs: " + (", ".join(unstable) or "none")]
+    return "\n".join(lines)
+
+
 def merge_into_results(existing: str, section: str) -> str:
     """Put ``section`` between the answers markers of results.md, adding them if missing."""
     block = f"{ANSWERS_START}\n{section.strip()}\n{ANSWERS_END}"
@@ -272,6 +302,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--no-cache", action="store_true", help="ask the models again")
     parser.add_argument(
+        "--runs",
+        type=int,
+        default=1,
+        help="repeat N times, uncached, and report mean and spread (N > 1 skips the cache)",
+    )
+    parser.add_argument(
         "--limit", type=int, help="only the first N questions; results.md is not written"
     )
     parser.add_argument(
@@ -287,7 +323,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     questions = [q for q in load_questions(args.questions) if q.held_out == args.include_held_out]
     if args.limit:
         questions = questions[: args.limit]
-    cache = None if args.no_cache else ResponseCache(args.cache)
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    cache = None if args.no_cache or args.runs > 1 else ResponseCache(args.cache)
     chain = build_chain(settings, cache)
     if not chain.providers:
         print(
@@ -297,19 +335,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     store, embedder = Store.open(args.db), FastEmbedder(DEFAULT_MODEL, DEFAULT_MODEL_DIR)
     label = " -> ".join(f"{p.name} ({p.model})" for p in chain.providers) + f", {DEFAULT_MODEL}"
+    reports: list[AnswerReport] = []
     try:
-        report = evaluate_answers(
-            questions,
-            lambda text: answer_question(text, store, embedder, chain, threshold=threshold),
-            args.corpus,
-            label,
-            progress=lambda line: print(line, file=sys.stderr, flush=True),
-        )
+        for _ in range(args.runs):
+            reports.append(
+                evaluate_answers(
+                    questions,
+                    lambda text: answer_question(text, store, embedder, chain, threshold=threshold),
+                    args.corpus,
+                    label,
+                    progress=lambda line: print(line, file=sys.stderr, flush=True),
+                )
+            )
     finally:
         store.close()
         if cache is not None:
             cache.close()
+    report = reports[-1]
     section = render_answers(report, threshold)
+    if len(reports) > 1:
+        section += "\n\n" + render_spread(reports)
     print(section)
     if args.include_held_out:
         body = section.split("\n", 1)[1]

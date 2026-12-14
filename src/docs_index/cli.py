@@ -6,6 +6,7 @@ import argparse
 import logging
 import statistics
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from docs_index.embeddings import (
     DEFAULT_MODEL_DIR,
     CachedEmbedder,
     FastEmbedder,
+    LazyEmbedder,
 )
 from docs_index.indexer import IndexReport, index_folder
 from docs_index.llm import DEFAULT_CACHE as LLM_CACHE
@@ -26,8 +28,10 @@ from docs_index.models import DocumentType
 from docs_index.search import Filters, ModelMismatchError, SearchHit, search
 from docs_index.settings import Settings
 from docs_index.store import Store
+from docs_index.sync import Syncer, SyncOptions
 
 DEFAULT_DB = Path(".docs-index/index.db")
+SYNC_DEFAULTS = SyncOptions()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,6 +81,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ask.add_argument("--cache", action="store_true", help=f"cache LLM replies in {LLM_CACHE}")
     ask.add_argument("-v", "--verbose", action="store_true", help="log which provider answered")
+    watch = commands.add_parser(
+        "watch", help="index a folder, then keep the index in step as files change"
+    )
+    watch.add_argument("folder", type=Path)
+    watch.add_argument("--db", type=Path, default=DEFAULT_DB, help=f"default: {DEFAULT_DB}")
+    watch.add_argument("--model", default=DEFAULT_MODEL, help=f"default: {DEFAULT_MODEL}")
+    watch.add_argument("--no-embed", action="store_true", help="index text only (no model)")
+    watch.add_argument("--embedding-cache", type=Path, default=DEFAULT_CACHE)
+    _add_sync_options(watch)
     serve = commands.add_parser(
         "serve",
         help="serve the index to MCP clients (stdio by default, --http for Streamable HTTP)",
@@ -88,10 +101,63 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--model", default=DEFAULT_MODEL, help=f"embedding model, default {DEFAULT_MODEL}"
     )
+    serve.add_argument(
+        "--watch",
+        action="store_true",
+        help="also keep the index in step with --root while serving (needs --root or an index)",
+    )
+    _add_sync_options(serve)
     serve.add_argument("--http", action="store_true", help="Streamable HTTP; needs MCP_TOKEN")
     serve.add_argument("--host", help="HTTP bind address (default 127.0.0.1, or MCP_HOST)")
     serve.add_argument("--port", type=int, help="HTTP port (default 8765, or MCP_PORT)")
     return parser
+
+
+def _add_sync_options(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("folder sync")
+    group.add_argument(
+        "--scan-interval",
+        type=float,
+        default=SYNC_DEFAULTS.scan_interval,
+        help="seconds between full reconciliation scans (default %(default)s)",
+    )
+    group.add_argument(
+        "--poll",
+        nargs="?",
+        type=float,
+        const=15.0,
+        metavar="SECONDS",
+        help="no file events: rescan every SECONDS (default 15); for network or cloud-synced "
+        "folders",
+    )
+    group.add_argument(
+        "--debounce",
+        type=float,
+        default=SYNC_DEFAULTS.debounce,
+        help="seconds of quiet after a change before indexing it (default %(default)s)",
+    )
+
+
+def sync_options(args: argparse.Namespace) -> SyncOptions:
+    poll = args.poll is not None
+    return SyncOptions(
+        debounce=args.debounce,
+        scan_interval=args.poll if poll else args.scan_interval,
+        poll=poll,
+    )
+
+
+def chunk_config_from_meta(meta: dict[str, str]) -> ChunkConfig:
+    """The chunk settings the index was built with, so a watcher does not re-index everything."""
+    try:
+        return ChunkConfig(
+            target_tokens=int(meta["chunk_target_tokens"]),
+            max_tokens=int(meta["chunk_max_tokens"]),
+            overlap_tokens=int(meta["chunk_overlap_tokens"]),
+            min_chars=int(meta["chunk_min_chars"]),
+        )
+    except (KeyError, ValueError):
+        return DEFAULT_CONFIG
 
 
 def format_answer(answer: Answer) -> str:
@@ -120,6 +186,8 @@ def format_report(report: IndexReport, sizes: list[int]) -> str:
         f"new: {report.new}  unchanged: {report.unchanged}  updated: {report.updated}  "
         f"failed: {report.failed}  removed: {report.removed}  (skipped files: {report.skipped})"
     ]
+    if report.renamed:
+        lines[0] = lines[0].replace("  removed:", f"  renamed: {report.renamed}  removed:")
     for path, error in report.failures:
         lines.append(f"  failed: {path}: {error}")
     if sizes:
@@ -141,6 +209,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _ask(args)
     if args.command == "serve":
         return _serve(args)
+    if args.command == "watch":
+        return _watch(args)
     if args.command != "index":
         parser.print_help()
         return 0
@@ -198,10 +268,38 @@ def _search(args: argparse.Namespace) -> int:
     return 0
 
 
+def _watch(args: argparse.Namespace) -> int:
+    if not args.folder.is_dir():
+        print(f"error: {args.folder} is not a folder", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    store = Store.open(args.db)  # migrate before the worker thread opens its own connection
+    config = chunk_config_from_meta(store.meta())
+    store.close()
+    name, cache = args.model, args.embedding_cache
+    factory = (
+        None
+        if args.no_embed
+        else lambda: CachedEmbedder(FastEmbedder(name, DEFAULT_MODEL_DIR), cache)
+    )
+    syncer = Syncer(args.folder, args.db, config, factory, sync_options(args))
+    syncer.start()
+    print(f"watching {args.folder.resolve()} (Ctrl-C to stop)", file=sys.stderr)
+    try:
+        _block_until_interrupted()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        syncer.stop()
+    return 0
+
+
+def _block_until_interrupted() -> None:
+    threading.Event().wait()
+
+
 def _serve(args: argparse.Namespace) -> int:
     # Imported here so the other commands do not pay for the MCP SDK.
-    import threading
-
     from docs_index.mcp_server import (
         MissingTokenError,
         build_server,
@@ -221,7 +319,7 @@ def _serve(args: argparse.Namespace) -> int:
         except MissingTokenError as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-    if not args.db.is_file():
+    if not args.db.is_file() and not (args.watch and args.root is not None):
         print(
             f"error: no index at {args.db}; run `docs-index index <folder>` first", file=sys.stderr
         )
@@ -229,16 +327,44 @@ def _serve(args: argparse.Namespace) -> int:
     if args.root is not None and not args.root.is_dir():
         print(f"error: {args.root} is not a folder", file=sys.stderr)
         return 2
-    model, model_dir = args.model, DEFAULT_MODEL_DIR
-    service = DocsService(args.db, lambda: FastEmbedder(model, model_dir), args.root)
     # stdout belongs to the protocol on stdio: log to stderr only.
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    model, model_dir = args.model, DEFAULT_MODEL_DIR
+    shared = LazyEmbedder(model, lambda: FastEmbedder(model, model_dir))
+    syncer: Syncer | None = None
+    if args.watch:
+        store = Store.open(args.db)  # creates or migrates; the server only ever reads
+        meta = store.meta()
+        store.close()
+        root = args.root or (Path(meta["root"]) if "root" in meta else None)
+        if root is None or not root.is_dir():
+            print("error: --watch needs --root (the folder to keep in sync)", file=sys.stderr)
+            return 2
+        cache = DEFAULT_CACHE
+        syncer = Syncer(
+            root,
+            args.db,
+            chunk_config_from_meta(meta),
+            lambda: CachedEmbedder(shared, cache),
+            sync_options(args),
+        )
+    service = DocsService(
+        args.db, lambda: shared, args.root, live_status=syncer.status if syncer else None
+    )
     threading.Thread(target=service.warm_up, daemon=True).start()
     server = build_server(service)
-    if args.http:
-        serve_http(server, token, args.host or settings.mcp_host, args.port or settings.mcp_port)
-    else:
-        serve_stdio(server)
+    if syncer is not None:
+        syncer.start()
+    try:
+        if args.http:
+            serve_http(
+                server, token, args.host or settings.mcp_host, args.port or settings.mcp_port
+            )
+        else:
+            serve_stdio(server)
+    finally:
+        if syncer is not None:
+            syncer.stop()
     return 0
 
 
