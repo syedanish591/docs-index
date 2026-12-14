@@ -32,6 +32,8 @@ from docs_index.rerank import Reranker
 from docs_index.store import Filters, Store
 
 __all__ = [
+    "MAX_K",
+    "MAX_QUERY_CHARS",
     "Filters",
     "ModelMismatchError",
     "Retrieval",
@@ -44,6 +46,7 @@ __all__ = [
 ]
 
 MAX_K = 100
+MAX_QUERY_CHARS = 1_000  # every entry point (CLI, answers, MCP) shares this limit
 # Default words that mark a changelog document: a path containing any of them (case-insensitive)
 # belongs to the changelog stream. The defaults fit most projects' docs ("release-notes.md",
 # "CHANGELOG.md", "whats-new/"); override with CHANGELOG_PATH_PATTERNS for another layout, or set it
@@ -153,6 +156,8 @@ def retrieve(
     options = options or SearchOptions()
     if not query.strip():
         raise ValueError("query is empty")
+    if len(query) > MAX_QUERY_CHARS:
+        raise ValueError(f"query is longer than {MAX_QUERY_CHARS} characters")
     if not 1 <= k <= MAX_K:
         raise ValueError(f"k must be between 1 and {MAX_K}")
     models = store.vector_models()
