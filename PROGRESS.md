@@ -12,8 +12,8 @@ Last updated: 2026-12-14
   [#12](https://github.com/syedanish591/docs-index/pull/12).
 - **Next concrete step:** owner reviews and merges the M8 PR, then branch `m9-ui-deploy` from `main` and start
   milestone 9 (Streamlit UI, Docker image, Cloud Run). Add container hardening and Secret Manager to docs/security.md then.
-- **Owner decisions needed:** none. FYI: gitleaks could not be run locally (the sandbox refused running a downloaded binary), so
-  CI's first run is its first scan (it checks a PR's commits, not the older history: run `gitleaks git .` once); Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
+- **Owner decisions needed:** none. FYI: gitleaks was not run by me locally, so
+  CI's first run is its first scan (PRs scan their own commits; a weekly job scans all history; 4 reviewed false positives are in `.gitleaksignore`); Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
 - **Blockers:** none.
 
 ## Milestones

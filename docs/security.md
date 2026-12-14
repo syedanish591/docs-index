@@ -75,7 +75,7 @@ downloaded PDF, a shared drive, upstream docs).
 | HTTP: per-client rate limit, request size limit | done | `http_layer.py` |
 | Structured JSON logs with request ids (query, scores, chunks, provider, tokens, timings; no text or secrets) | done | `observability.py`, events `search`, `answer`, `llm_call`, `tool_call`, `http_request` |
 | `/health` | done | `GET /health` (no token; says only ok or unavailable, and the version) |
-| CI: secret scanning | done | `.github/workflows/security.yml` (gitleaks on the commits of each push and pull request; the history before milestone 8 has not been scanned, see limitation 12) |
+| CI: secret scanning | done | `.github/workflows/security.yml` (gitleaks on each push and pull request, plus a weekly full-history scan; reviewed false positives in `.gitleaksignore`, see limitation 12) |
 | CI: dependency audit | done | same file (`pip-audit`) and `make audit` |
 | CI: Actions pinned to SHAs | done | all three workflows |
 | Dependabot | done | `.github/dependabot.yml` (uv and github-actions, weekly) |
@@ -129,7 +129,12 @@ Each is a decision, not an oversight; the reason is given.
 11. **Time of check to time of use on paths.** A path is resolved and then opened; an attacker who
     can write inside the indexed folder could race a swap. Such an attacker can already put any file
     in the corpus, so the gain is small.
-12. **Dependency audit knows only published advisories**, and gitleaks only known secret shapes. The gitleaks action checks the commits of each push or PR; a scan of the older history has not been run (the sandbox refused to run a downloaded gitleaks binary locally), so run `gitleaks git .` once before publishing the repository widely.
+12. **Dependency audit knows only published advisories**, and gitleaks only known secret shapes. The
+    pull-request scan checks that PR's commits; a weekly job (`history` in `security.yml`) scans every
+    commit. The owner's first full-history scan found 4 findings, reviewed and judged false positives
+    on 2026-12-14: a placeholder `G-KEY`/`Q-KEY` in `tests/test_llm.py`, FastAPI's public example
+    `SECRET_KEY` in two corpus sample files, and an example JWT in the FastAPI docs. They are listed
+    by fingerprint, with the reason, in `.gitleaksignore`; no path is ignored as a whole.
 13. **The hosted demo is not built yet** (milestone 9): container hardening, Secret Manager and the
     Cloud Run limits will be added to this page then.
 14. **Injected text can make a provider's JSON mode fail.** Groq rejected 4 of 7 requests on the poisoned corpus (HTTP 400, empty generation) and 0 of 8 on clean questions. The fallback chain then asks the next provider, so an answer still comes, but an attacker can push traffic to the slower or weaker provider and spend the free-tier budget. Not fixed: a retry without JSON mode would give up the format guarantee the quote check relies on.
