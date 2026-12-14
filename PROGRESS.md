@@ -7,8 +7,8 @@ Last updated: 2026-12-14
 
 ## Current status
 
-- **Milestone:** 7 (hybrid search) is complete on branch `m7-hybrid`; PR "Milestone 7: hybrid search
-  and reranking" is open and not merged. Milestone 6 was squash-merged as PR
+- **Milestone:** 7 (hybrid search, multi-part questions, evidence-first answers) is complete and
+  squash-merged as PR [#11](https://github.com/syedanish591/docs-index/pull/11). Milestone 6 was PR
   [#10](https://github.com/syedanish591/docs-index/pull/10).
 - **Next concrete step:** after the PR is merged, branch `m8-security` from `main` and start
   milestone 8 (security + logging).
@@ -27,7 +27,7 @@ Last updated: 2026-12-14
 | 4 | Answers (LLM providers) | done | [#7](https://github.com/syedanish591/docs-index/pull/7) | 2026-12-13 |
 | 5 | MCP server | done | [#8](https://github.com/syedanish591/docs-index/pull/8) | 2026-12-13 |
 | 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
-| 7 | Hybrid search + rerank | in review | PR "Milestone 7: hybrid search and reranking" (open, not merged) | 2026-12-14 |
+| 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
 | 8 | Security + logging | not started | | |
 | 9 | UI + deploy | not started | | |
 | 10 | Polish | not started | | |
@@ -118,7 +118,7 @@ Held-out (not re-run in the second pass; the first-pass result is in `eval/resul
 - Dev set: 8 multi-document questions added (q53 to q60), 8 easy single-document ones removed. Re-measured the M7 answer flow on it first (false refusal 0.202).
 - Added `decompose.py`, `Filters.path_contains`, weighted RRF, `eval/ablation.py --only decomposition`; evidence-first prompt with `status`, verbatim quote checks, escalation (`eval/tune_escalation.py`), LLM calls per question in the eval, ADR 0010.
 - Decomposition alone changed nothing (the release-notes chunk ranks below topic pages); a changelog-only stream did (0.562 to 0.812), and it needed the whole question's top 4 kept first to avoid losing q12. Escalation never triggered on dev.
-- Held-out not re-run.
+- Held-out not re-run. Left: merge, then M8. Open: escalation is untested on real data (it never fired); re-run held-out once at the end of the project.
 
 ### 2026-12-14: milestone 7, hybrid search (m7-hybrid)
 - Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.
