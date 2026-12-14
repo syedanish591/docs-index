@@ -7,14 +7,13 @@ Last updated: 2026-12-13
 
 ## Current status
 
-- **Milestone:** 6 (live folder sync) is complete on branch `m6-sync`; PR "Milestone 6: live
-  folder sync" is open and not merged. Milestone 5 was squash-merged as PR
-  [#8](https://github.com/syedanish591/docs-index/pull/8), the q52 eval change as
-  [#9](https://github.com/syedanish591/docs-index/pull/9).
-- **Next concrete step:** after the PR is merged, branch `m7-hybrid` from `main` and start
-  milestone 7 (FTS5 keyword index, hybrid ranking, reranking). q52 ("run code after returning a
-  response") is the motivating miss: semantic search ranks it outside the top 5.
-- **Owner decisions needed:** none.
+- **Milestone:** 7 (hybrid search) is complete on branch `m7-hybrid`; PR "Milestone 7: hybrid search
+  and reranking" is open and not merged. Milestone 6 was squash-merged as PR
+  [#10](https://github.com/syedanish591/docs-index/pull/10).
+- **Next concrete step:** after the PR is merged, branch `m8-security` from `main` and start
+  milestone 8 (security + logging).
+- **Owner decisions needed:** none. FYI: the reranker model is an 80 MB download (not a Python
+  dependency); it is off by default because it did not earn its latency (ADR 0009).
 - **Blockers:** none.
 
 ## Milestones
@@ -27,33 +26,30 @@ Last updated: 2026-12-13
 | 3 | Search | done | [#6](https://github.com/syedanish591/docs-index/pull/6) | 2026-12-13 |
 | 4 | Answers (LLM providers) | done | [#7](https://github.com/syedanish591/docs-index/pull/7) | 2026-12-13 |
 | 5 | MCP server | done | [#8](https://github.com/syedanish591/docs-index/pull/8) | 2026-12-13 |
-| 6 | Folder sync | in review | PR "Milestone 6: live folder sync" (open, not merged) | 2026-12-13 |
-| 7 | Hybrid search + rerank | not started | | |
+| 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
+| 7 | Hybrid search + rerank | in review | PR "Milestone 7: hybrid search and reranking" (open, not merged) | 2026-12-14 |
 | 8 | Security + logging | not started | | |
 | 9 | UI + deploy | not started | | |
 | 10 | Polish | not started | | |
 
 ## Latest evaluation
 
-Date 2026-12-13, branch `m4-answers`, `make eval`. bge-small-en-v1.5, 300-token chunks, dev
-questions only: 41 (33 answerable, 8 unanswerable). q41 was relabelled answerable and q51 added (eval changelog in `eval/results.md`).
+Date 2026-12-14, branch `m7-hybrid`. bge-small-en-v1.5, 300-token chunks, dev questions only (41: 33
+answerable, 8 unanswerable). Full ablation table: `eval/results.md`.
 
-Retrieval (unchanged since M3, plus the new location metric):
+| Search (dev) | Hit @5 | Location hit @5 | MRR @10 | Multi-doc files | q52 rank | p50 / p95 |
+|---|---|---|---|---|---|---|
+| M3 vector only | 0.909 | 0.727 | 0.849 | 0.875 | 32 | 14 / 16 ms |
+| keyword only (FTS5) | 0.909 | 0.818 | 0.813 | 0.500 | 5 | 30 / 31 ms |
+| **hybrid RRF + cap 3 (chosen)** | 0.939 | 0.879 | 0.847 | 0.500 | 5 | 21 / 31 ms |
+| hybrid + cross-encoder top 30 | 0.879 | 0.758 | 0.836 | 0.750 | 2 | 1684 / 1999 ms |
 
-| Search | Hit @5 (file) | Location hit @5 | MRR @10 | Multi-doc (files / locations) |
-|---|---|---|---|---|
-| M3 semantic | 0.909 (30/33) | 0.727 (24/33) | 0.849 | 0.875 / 0.375 |
-
-Answers (Gemini -> Groq -> Ollama; Gemini answered all 41; refusal threshold 0.66):
-
-| Coverage | Every fact | Citation validity | Correct refusal | False refusal | Latency med / p95 |
-|---|---|---|---|---|---|
-| 0.758 | 23/33 | 1.000 (42/42) | 1.000 (8/8) | 0.121 (4/33) | 0.8 s / 1.2 s |
-
-Groq alone: coverage 0.594, 6/8 refused correctly, 6/32 false refusals. Ollama phi3:mini alone:
-0.534, 4/8, 2/29 (3 questions failed), 13 s median. Citations valid in all three. Details and
-reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out scores live in
-`eval/results-heldout.md` (append-only); only the M3 run is recorded, M4 answers were not scored on it.
+Answers (Gemini, refusal threshold 0.66 unchanged, no reranker): two fresh runs, false refusal 5/33
+both times (M4: 4/33 cached, 5/33 fresh), coverage mean 0.682 (min 0.652), correct refusal 7/8 to 8/8,
+citations 1.000. The three release-notes refusals (q25, q29, q30) are fixed (their sections now rank
+2 to 4, not 12 to 19); new refusals q19, q22, q36, q41 and an unchanged q21 keep the total flat (ADR 0009).
+Held-out, run once (`eval/results-heldout.md`): retrieval hit@5 8/8, location 6/8, MRR 0.750; answers
+coverage 0.750, false refusal 2/8, correct refusal 2/2, citations 10/10.
 
 ## Decisions log
 
@@ -83,6 +79,7 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - MCP: `mcp` 2.3 (`MCPServer`, the renamed FastMCP), service layer without MCP types, five read-only tools, 8,000-char cap, paths confined to the indexed root, bearer token required for HTTP: [ADR 0007](docs/adr/0007-mcp-tool-design.md)
 - `meta` table (migration 4); a run that changes nothing still writes nothing, so `last_indexed_at` means "content last changed": ADR 0007
 - Sync: one `index_folder(only=...)` for full and incremental scans; size+mtime before SHA-256 (trusted only with a matching scan signature and a 2 s racy window); renames keep chunks and vectors; watchdog events only queue paths, one worker thread is the single writer; full scan every 10 min, `--poll` for network folders: [ADR 0008](docs/adr/0008-folder-sync.md)
+- Hybrid retrieval: FTS5 `porter unicode61` over heading path + text (migration 5, same transaction), RRF k=60 over 50+50 candidates, cap 3 per file; refusal stays on best vector cosine (threshold 0.66 re-checked); cross-encoder implemented but off by default (1.7 s for no gain): [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -91,7 +88,7 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
-- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. FTS5 and hybrid ranking arrive in M7 and should fix the 4 false refusals (release-notes sections).
+- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. Hybrid search fixed the release-notes false refusals but total false refusals stayed at 5/33 (ADR 0009). Multi-document questions got worse with hybrid (files in top 5: 0.875 to 0.500).
 - Groq free tier is limited by tokens per minute (8,000): about 3 prompts a minute; it is a fallback, not a workhorse. phi3:mini aborts on 3 dev questions (token repeat) and is over 10x slower.
 - Key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
@@ -108,6 +105,11 @@ reasoning: [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md). Held-out 
 - CI is one job; GitHub Actions are pinned to tags, not commit SHAs (consider SHA pinning in M8).
 
 ## Session log (newest first)
+
+### 2026-12-14: milestone 7, hybrid search (m7-hybrid)
+- Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.
+- Ablation chose hybrid + cap 3 + Porter tokenizer; reranker off (slower, not better). A first ablation run crashed on tokenizer quoting after 35 minutes; fixed and added result memoization.
+- Ran the answer eval twice, then held-out once. Left: PR review and merge, then M8.
 
 ### 2026-12-13: milestone 6, live folder sync (m6-sync)
 - Merged PR #8 (after merging main into it; only PROGRESS.md conflicted) and PR #9 earlier. Quick fix first: temperature was already 0 for every provider, so the 0.106 gap between cached and fresh coverage is provider nondeterminism; `eval.answers --runs N` now repeats uncached and reports mean, min, max and unstable questions, and the nightly workflow uses `--runs 2`.
