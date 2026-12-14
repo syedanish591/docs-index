@@ -219,3 +219,50 @@ def test_weighted_rrf_can_favour_the_vector_list(indexed: tuple[Store, FakeEmbed
     )
     assert [h.chunk_id for h in heavy.hits][:1] == [h.chunk_id for h in vector.hits][:1]
     assert plain.hits
+
+
+def _stream_filters(
+    store: Store, embedder: FakeEmbedder, monkeypatch: pytest.MonkeyPatch, options: SearchOptions
+) -> list[tuple[str, ...] | None]:
+    seen: list[tuple[str, ...] | None] = []
+    original = store.nearest
+
+    def spy(vector, model, n, filters=None):  # type: ignore[no-untyped-def]
+        seen.append(filters.path_contains if filters else None)
+        return original(vector, model, n, filters)
+
+    monkeypatch.setattr(store, "nearest", spy)
+    retrieve(store, embedder, MULTI, 3, options=options)
+    return seen
+
+
+def test_changelog_paths_come_from_the_options(
+    indexed: tuple[Store, FakeEmbedder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, embedder = indexed
+    custom = SearchOptions(changelog_paths=("news",))
+    assert ("news",) in _stream_filters(store, embedder, monkeypatch, custom)
+    default = _stream_filters(store, embedder, monkeypatch, SearchOptions())
+    assert any(f and "release" in f for f in default)
+
+
+def test_no_changelog_words_means_no_changelog_stream(
+    indexed: tuple[Store, FakeEmbedder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, embedder = indexed
+    seen = _stream_filters(store, embedder, monkeypatch, SearchOptions(changelog_paths=()))
+    assert not any(seen)
+
+
+def test_settings_carry_the_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docs_index.search import CHANGELOG_WORDS, DEFAULT_WHOLE_LEAD
+    from docs_index.settings import Settings
+
+    options = Settings(_env_file=None).search_options()  # type: ignore[call-arg]
+    assert options.changelog_paths == CHANGELOG_WORDS
+    assert options.whole_lead == DEFAULT_WHOLE_LEAD
+    monkeypatch.setenv("CHANGELOG_PATH_PATTERNS", '["news", " "]')
+    monkeypatch.setenv("WHOLE_QUESTION_LEAD", "2")
+    custom = Settings(_env_file=None).search_options()  # type: ignore[call-arg]
+    assert custom.changelog_paths == ("news",)
+    assert custom.whole_lead == 2

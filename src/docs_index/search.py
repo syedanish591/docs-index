@@ -44,8 +44,13 @@ __all__ = [
 ]
 
 MAX_K = 100
+# Default words that mark a changelog document: a path containing any of them (case-insensitive)
+# belongs to the changelog stream. The defaults fit most projects' docs ("release-notes.md",
+# "CHANGELOG.md", "whats-new/"); override with CHANGELOG_PATH_PATTERNS for another layout, or set it
+# to [] to switch the stream off.
 CHANGELOG_WORDS = ("release", "changelog", "changes", "history", "whats-new")
 CHANGELOG_DEPTH = 3  # chunks a changelog-only stream contributes
+DEFAULT_WHOLE_LEAD = 4
 RRF_K = 60  # the constant from the original RRF paper; it flattens the head of each list
 Mode = Literal["vector", "keyword", "hybrid"]
 
@@ -67,8 +72,10 @@ class SearchOptions:
     vector_weight: float = 1.0  # weight of the vector list in RRF; the keyword list has 1.0
     part_cap: int | None = None  # per-file cap inside each part's ranking (multi-part only)
     keep_whole: bool = True  # a multi-part question's whole text is searched too
-    whole_lead: int = 4  # with keep_whole: its best N hits come before the interleaved parts
+    # with keep_whole: its best N hits come before the interleaved parts (chosen on the dev set)
+    whole_lead: int = DEFAULT_WHOLE_LEAD
     changelog_stream: bool = True  # "which version" parts also search changelog documents alone
+    changelog_paths: tuple[str, ...] = CHANGELOG_WORDS  # path words that mark a changelog document
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,10 +173,15 @@ def retrieve(
     vectors: dict[str, list[float]] = {}
     searched = [query, *parts] if plan.multi_part and options.keep_whole else parts
     streams = [(part, filters, None) for part in searched]
-    if plan.multi_part and options.changelog_stream and options.mode != "vector":
+    if (
+        plan.multi_part
+        and options.changelog_stream
+        and options.changelog_paths
+        and options.mode != "vector"
+    ):
         # A "which version ..." part also searches the changelog documents alone, and only the
         # best few of them join the merge, so one stream cannot flood the results.
-        only_changelogs = replace(filters or Filters(), path_contains=CHANGELOG_WORDS)
+        only_changelogs = replace(filters or Filters(), path_contains=options.changelog_paths)
         streams += [(q, only_changelogs, CHANGELOG_DEPTH) for q in plan.changelog_queries]
     for part, stream_filters, depth in streams:
         vector = embedder.embed_query(part)

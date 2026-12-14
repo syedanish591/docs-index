@@ -90,6 +90,23 @@ HISTORY = [
     "instead of 0.125. Totals stay 51 (dev 41: 33 answerable, 8 unanswerable; 18 multi- "
     "document, 10 held-out). Scores before and after are not comparable; the ablation reruns "
     "every setup on the new set. |",
+    "| 2026-12-14 | q45 (built-in response caching decorator) kept as unanswerable; no label "
+    "change | Re-read in the M7 follow-ups because every run answered it. The corpus never says "
+    "whether FastAPI has a response-caching decorator (`cache` appears only for dependency "
+    'caching and CI), so the label is right. The model answers "No ... only a per-request '
+    'dependency cache" from general knowledge and cites the 0.28.0 release note, which supports '
+    "only the dependency-cache half. That is an unsupported negative claim, a model fault, not a "
+    "label fault: it is on the regression list below. |",
+    "",
+    "### Known answer failures (regression list)",
+    "",
+    "Questions the pipeline answers although the corpus cannot support the answer. Relabelling "
+    "would hide them; they are tracked so a prompt change that fixes or worsens them is visible.",
+    "",
+    "| Question | Failure | Since |",
+    "|---|---|---|",
+    "| q45 | Asserts a negative (no response-caching decorator) from outside knowledge and cites "
+    "a release-note chunk that supports only the dependency-cache part | every run since M4 |",
 ]
 
 

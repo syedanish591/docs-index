@@ -11,7 +11,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from docs_index.rerank import DEFAULT_RERANK_MODEL
-from docs_index.search import SearchOptions
+from docs_index.search import CHANGELOG_WORDS, DEFAULT_WHOLE_LEAD, SearchOptions
 
 # Every provider speaks the OpenAI-compatible chat completions protocol (checked 2026-12-13).
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # lists equally; above 1.0 the vector list counts more (it lowered hit rate on the dev set).
     rrf_vector_weight: float = Field(default=1.0, gt=0)
     decompose_questions: bool = True
+    # Multi-part questions: words that mark a changelog document by its path (a "which version"
+    # part also searches those alone; [] turns that off), and how many of the whole question's best
+    # hits come first. The defaults were chosen on the FastAPI dev set (ADR 0009 addendum); a
+    # corpus with another layout may need its own words, e.g. CHANGELOG_PATH_PATTERNS='["news"]'.
+    changelog_path_patterns: list[str] = Field(default_factory=lambda: list(CHANGELOG_WORDS))
+    whole_question_lead: int = Field(default=DEFAULT_WHOLE_LEAD, ge=0, le=20)
 
     # When the model answers "none" although retrieval looks confident, ask the stronger models once
     # more. Confidence = best vector similarity and share of the question's words found in the
@@ -88,7 +94,10 @@ class Settings(BaseSettings):
     def search_options(self) -> SearchOptions:
         """The search pipeline these settings describe."""
         return SearchOptions(
-            vector_weight=self.rrf_vector_weight, decompose=self.decompose_questions
+            vector_weight=self.rrf_vector_weight,
+            decompose=self.decompose_questions,
+            whole_lead=self.whole_question_lead,
+            changelog_paths=tuple(w for w in self.changelog_path_patterns if w.strip()),
         )
 
     # Cross-encoder rescoring of the best fused candidates. Off by default: on the dev set it cost
