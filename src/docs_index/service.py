@@ -23,7 +23,8 @@ from docs_index.embeddings import Embedder
 from docs_index.indexer import MAX_FILE_BYTES, Includes
 from docs_index.models import HEADING_SEPARATOR, DocumentType, Location, Status, sha256_hex
 from docs_index.parsers import Block, ParseError, parse
-from docs_index.search import Filters, ModelMismatchError, search
+from docs_index.rerank import Reranker
+from docs_index.search import Filters, ModelMismatchError, SearchOptions, search
 from docs_index.store import Store
 from docs_index.sync import SyncSnapshot
 
@@ -52,7 +53,10 @@ class ToolInputError(ValueError):
 class SearchResult(BaseModel):
     file: str = Field(description="Path relative to the indexed folder; pass it to read_page.")
     location: str = Field(description="Section, page or paragraph; pass it to read_page.")
-    score: float = Field(description="Cosine similarity, 0 to 1; higher is a closer match.")
+    score: float = Field(
+        description="Cosine similarity of the passage to the query, about 0 to 1. Results are "
+        "ordered by relevance (keywords and meaning combined), so the score need not decrease."
+    )
     text: str
     text_truncated: bool = False
 
@@ -233,13 +237,18 @@ class DocsService:
         root: Path | None = None,
         result_chars: int = RESULT_CHARS,
         live_status: Callable[[], SyncSnapshot] | None = None,
+        reranker_factory: Callable[[], Reranker] | None = None,
+        search_options: SearchOptions | None = None,
     ) -> None:
         self._live_status = live_status
         self._db_path = db_path
         self._embedder_factory = embedder_factory
         self._root = root
         self._result_chars = result_chars
+        self._reranker_factory = reranker_factory
+        self._search_options = search_options or SearchOptions()
         self._embedder: Embedder | None = None
+        self._reranker: Reranker | None = None
         self._lock = threading.Lock()
 
     # -- plumbing
@@ -258,12 +267,19 @@ class DocsService:
                 self._embedder = self._embedder_factory()
             return self._embedder
 
+    def _rerank(self) -> Reranker | None:
+        with self._lock:
+            if self._reranker is None and self._reranker_factory is not None:
+                self._reranker = self._reranker_factory()
+            return self._reranker
+
     def warm_up(self) -> None:
-        """Load the embedding model now, so the first search does not pay for it."""
+        """Load the models now, so the first search does not pay for them."""
         try:
             self._embed()
+            self._rerank()
         except Exception:  # the search tool will report it; a thread must not crash the server
-            logging.getLogger(__name__).exception("could not load the embedding model")
+            logging.getLogger(__name__).exception("could not load the search models")
 
     def _root_dir(self, store: Store) -> Path:
         root = self._root or Path(store.meta().get("root", ""))
@@ -287,7 +303,15 @@ class DocsService:
         filters = Filters(_clean_prefix(path_prefix), frozenset({type}) if type else None)
         store = self._open()
         try:
-            hits = search(store, self._embed(), query, k, filters)
+            hits = search(
+                store,
+                self._embed(),
+                query,
+                k,
+                filters,
+                reranker=self._rerank(),
+                options=self._search_options,
+            )
         except ModelMismatchError as error:
             raise ToolInputError(str(error)) from error
         finally:

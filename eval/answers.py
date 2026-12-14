@@ -33,9 +33,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from docs_index.answer import Answer, answer_question
+from docs_index.answer import Answer, EscalationPolicy, answer_question, normalise_space
 from docs_index.embeddings import DEFAULT_MODEL, DEFAULT_MODEL_DIR, FastEmbedder
 from docs_index.llm import DEFAULT_CACHE, AllProvidersFailed, ResponseCache, build_chain
+from docs_index.rerank import FastReranker
 from docs_index.settings import Settings
 from docs_index.store import Store
 from eval.facts import coverage
@@ -80,6 +81,20 @@ class AnswerReport:
     wrongly_refused: list[str] = field(default_factory=lambda: [])
     incomplete: list[str] = field(default_factory=lambda: [])  # answered, but missing a fact
     invalid_citations: list[str] = field(default_factory=lambda: [])
+    questions: int = 0
+    llm_calls_total: int = 0  # requests made to the LLM chain over all questions
+    full_answers: int = 0  # answerable questions answered with status full
+    partial_answers: int = 0  # ... with status partial
+    escalations: int = 0  # questions where the stronger models were asked
+    escalation_rescues: int = 0  # ... and an answerable question then got an answer
+    dropped_quotes: int = 0  # quotes the model gave that were not in their chunk
+    unverified_quotes: int = 0  # quotes in final answers not found in the stored chunk text
+    unverified: list[str] = field(default_factory=lambda: [])
+    question_seconds: list[float] = field(default_factory=lambda: [])  # LLM time per question
+
+    @property
+    def calls_per_question(self) -> float:
+        return _ratio(self.llm_calls_total, self.questions)
 
     @property
     def coverage(self) -> float:
@@ -112,6 +127,7 @@ def evaluate_answers(
     corpus: Path,
     label: str = "run",
     progress: Callable[[str], None] | None = None,
+    chunk_text: Callable[[str], str | None] | None = None,
 ) -> AnswerReport:
     report = AnswerReport(label=label)
     for question in questions:
@@ -122,6 +138,16 @@ def evaluate_answers(
             if progress:
                 progress(f"{question.id}  ERROR  {error}")
             continue
+        report.questions += 1
+        report.llm_calls_total += answer.llm_calls
+        report.dropped_quotes += answer.dropped_quotes
+        report.escalations += answer.escalated
+        report.question_seconds.append(answer.latency_seconds)
+        for evidence in answer.evidence:
+            text = chunk_text(evidence.chunk_id) if chunk_text else None
+            if text is None or normalise_space(evidence.quote) not in normalise_space(text):
+                report.unverified_quotes += 1
+                report.unverified.append(f"{question.id}: {evidence.quote[:60]}")
         if answer.provider is not None:
             report.llm_calls += 1
             report.providers[answer.provider] += 1
@@ -146,6 +172,9 @@ def evaluate_answers(
             report.answerable += 1
             if answer.found:
                 report.answered += 1
+                report.full_answers += answer.status == "full"
+                report.partial_answers += answer.status == "partial"
+                report.escalation_rescues += answer.escalated
                 score = coverage(question.key_facts, answer.text)
                 report.coverage_sum += score
                 if score == 1.0:
@@ -193,7 +222,15 @@ def render_answers(report: AnswerReport, threshold: float) -> str:
         ("Key-fact coverage (answerable; a refusal scores 0)", f"{report.coverage:.3f}"),
         ("Key-fact coverage, answered questions only", f"{report.coverage_when_answered:.3f}"),
         ("Answers with every key fact", _pct(report.fully_covered, report.answerable)),
+        (
+            "Answerable questions answered: full / partial",
+            f"{report.full_answers} / {report.partial_answers} of {report.answerable}",
+        ),
         ("Citation validity", _pct(report.valid_citations, report.citations)),
+        (
+            "Quotes not found in their chunk: dropped by the check / left in final answers",
+            f"{report.dropped_quotes} / {report.unverified_quotes}",
+        ),
         (
             "Answers citing an expected file",
             _pct(report.cited_expected_file, report.answered),
@@ -207,7 +244,12 @@ def render_answers(report: AnswerReport, threshold: float) -> str:
             _pct(report.correct_refusals, report.unanswerable),
         ),
         ("False refusal (answerable questions)", _pct(report.false_refusals, report.answerable)),
-        ("LLM latency, median / p95", f"{median:.1f}s / {p95:.1f}s"),
+        ("LLM latency per question, median / p95", f"{median:.1f}s / {p95:.1f}s"),
+        ("LLM calls per question", f"{report.calls_per_question:.2f}"),
+        (
+            "Escalations to the stronger models (answered afterwards, answerable)",
+            f"{report.escalations} ({report.escalation_rescues})",
+        ),
         ("Answered by", _counts(report.providers)),
         ("Replies served from the cache", f"{report.cached}/{report.llm_calls}"),
     ]
@@ -237,6 +279,8 @@ def render_answers(report: AnswerReport, threshold: float) -> str:
     ] or ["| (none) | 0 | 0 |"]
     if report.invalid_citations:
         lines += ["", "Invalid citations: " + "; ".join(report.invalid_citations)]
+    if report.unverified:
+        lines += ["", "Unverified quotes in final answers: " + "; ".join(report.unverified)]
     if report.wrongly_answered:
         lines += ["", "Answered but should refuse: " + ", ".join(report.wrongly_answered)]
     if report.wrongly_refused:
@@ -257,6 +301,12 @@ def render_spread(reports: Sequence[AnswerReport]) -> str:
         ("Correct refusal", lambda r: r.correct_refusal_rate),
         ("False refusal", lambda r: r.false_refusal_rate),
         ("Citation validity", lambda r: _ratio(r.valid_citations, r.citations)),
+        ("Invalid citations (count)", lambda r: float(len(r.invalid_citations))),
+        ("Unverified quotes in final answers (count)", lambda r: float(r.unverified_quotes)),
+        ("Partial answers (answerable)", lambda r: float(r.partial_answers)),
+        ("LLM calls per question", lambda r: r.calls_per_question),
+        ("Escalations", lambda r: float(r.escalations)),
+        ("LLM latency per question, median (s)", lambda r: statistics.median(r.question_seconds)),
     ]
     lines = [
         f"### Mean and spread over {len(reports)} fresh runs (no cache)",
@@ -299,6 +349,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--providers",
         help="comma-separated fallback order, e.g. groq or ollama (default: settings)",
     )
+    parser.add_argument(
+        "--no-escalation", action="store_true", help="never ask the stronger models"
+    )
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--no-cache", action="store_true", help="ask the models again")
     parser.add_argument(
@@ -334,17 +387,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     store, embedder = Store.open(args.db), FastEmbedder(DEFAULT_MODEL, DEFAULT_MODEL_DIR)
+    strong = None
+    if settings.escalation_enabled and not args.no_escalation:
+        strong = build_chain(settings, cache, strong=True)
+        strong = strong if strong.providers else None
+    escalation = EscalationPolicy(
+        settings.escalation_min_similarity, settings.escalation_min_coverage
+    )
+    options = settings.search_options()
+    chunk_texts = {c.id: c.text for c in store.chunks()}
+    reranker = (
+        FastReranker(settings.rerank_model, DEFAULT_MODEL_DIR) if settings.rerank_enabled else None
+    )
     label = " -> ".join(f"{p.name} ({p.model})" for p in chain.providers) + f", {DEFAULT_MODEL}"
+    label += f" + {settings.rerank_model}" if reranker else ", no reranker"
+    if strong is not None:
+        label += f"; escalation to {', '.join(f'{p.name} ({p.model})' for p in strong.providers)}"
     reports: list[AnswerReport] = []
     try:
         for _ in range(args.runs):
             reports.append(
                 evaluate_answers(
                     questions,
-                    lambda text: answer_question(text, store, embedder, chain, threshold=threshold),
+                    lambda text: answer_question(
+                        text,
+                        store,
+                        embedder,
+                        chain,
+                        threshold=threshold,
+                        reranker=reranker,
+                        options=options,
+                        strong_llm=strong,
+                        escalation=escalation,
+                    ),
                     args.corpus,
                     label,
                     progress=lambda line: print(line, file=sys.stderr, flush=True),
+                    chunk_text=chunk_texts.get,
                 )
             )
     finally:

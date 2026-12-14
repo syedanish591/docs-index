@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from docs_index.embeddings import DEFAULT_MODEL, DEFAULT_MODEL_DIR, FastEmbedder
-from docs_index.search import search
+from docs_index.search import retrieve
 from docs_index.store import Store
 from eval.questions import Question, load_questions
 from eval.verify_questions import DEFAULT_QUESTIONS, ROOT
@@ -93,7 +93,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     dev = [q for q in load_questions(args.questions) if not q.held_out]
     store, embedder = Store.open(args.db), FastEmbedder(DEFAULT_MODEL, DEFAULT_MODEL_DIR)
-    scored = [Scored(q, search(store, embedder, q.question, 1)[0].score) for q in dev]
+    # The signal is the best vector similarity of the full pipeline's candidates (ADR 0009).
+    scored = [Scored(q, retrieve(store, embedder, q.question, 20).best_similarity) for q in dev]
     low = int(min(s.top_score for s in scored) / args.step) * args.step
     high = max(s.top_score for s in scored) + args.step
     count = round((high - low) / args.step) + 1

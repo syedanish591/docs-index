@@ -37,7 +37,7 @@ def test_question_mix() -> None:
     kinds = {q.type for q in QUESTIONS}
     assert kinds == {"lookup", "howto", "changes", "unanswerable"}
     assert sum(not q.answerable for q in QUESTIONS) == 10
-    assert sum(q.multi_doc for q in QUESTIONS) == 10
+    assert sum(q.multi_doc for q in QUESTIONS) == 18
     assert sum(q.held_out for q in QUESTIONS) == 10
     binary = [q for q in QUESTIONS if any(f.endswith((".pdf", ".docx")) for f in q.expected_files)]
     assert len(binary) >= 3
@@ -72,7 +72,7 @@ def test_echoing_question_is_caught() -> None:
 
 
 def test_false_paraphrase_flag_is_caught() -> None:
-    fake = replace(by_id("q10"), paraphrase=True)
+    fake = replace(by_id("q41"), paraphrase=True)
     assert any("flagged paraphrase" in p for p in verify_evidence([fake], CORPUS))
 
 

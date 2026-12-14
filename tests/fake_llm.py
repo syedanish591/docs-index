@@ -35,5 +35,22 @@ class FakeLLM:
         return Completion(text, self._name, self._model, 0.5)
 
 
-def reply_json(found: bool, answer: str = "", citations: Sequence[str] = ()) -> str:
-    return json.dumps({"found": found, "answer": answer, "citations": list(citations)})
+def reply_json(
+    status: bool | str,
+    answer: str = "",
+    citations: Sequence[str] = (),
+    evidence: Sequence[tuple[str, str]] = (),
+    missing: str = "",
+) -> str:
+    """A model reply in the evidence-first shape; ``True`` means full and ``False`` none."""
+    if isinstance(status, bool):
+        status = "full" if status else "none"
+    return json.dumps(
+        {
+            "status": status,
+            "evidence": [{"chunk_id": cid, "quote": quote} for cid, quote in evidence],
+            "answer": answer,
+            "missing": missing,
+            "citations": list(citations),
+        }
+    )

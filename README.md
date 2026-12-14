@@ -3,7 +3,7 @@
 A local-first RAG system: it indexes a folder of documents, keeps the index in sync as files
 change, and serves hybrid search with page-level citations over MCP.
 
-Status: milestone 6 (live folder sync). See `docs/adr/` for the design decisions and
+Status: milestone 7 (hybrid search). See `docs/adr/` for the design decisions and
 `PROGRESS.md` for where the project stands.
 
 ## Development
@@ -38,7 +38,7 @@ design is in [ADR 0006](docs/adr/0006-answers-providers-and-refusal.md).
 
 | Tool | Use it to |
 |---|---|
-| `search_documents(query, k<=20, path_prefix?, type?)` | find the best passages, with file, location and score |
+| `search_documents(query, k<=20, path_prefix?, type?)` | find the best passages (keyword + semantic, fused), with file, location and cosine score |
 | `read_page(file, location)` | read a page or section fresh from the file on disk; `stale` says if the file changed since indexing |
 | `list_documents(path_prefix?, limit)` | see what is indexed and each file's status |
 | `get_outline(file)` | list a document's headings, pages or sheets (locations for `read_page`) |

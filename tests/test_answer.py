@@ -11,9 +11,12 @@ from docs_index import cli
 from docs_index.answer import (
     NOT_FOUND,
     SYSTEM_PROMPT,
+    EscalationPolicy,
     answer_question,
     build_messages,
     citation_link,
+    keyword_coverage,
+    normalise_space,
     parse_reply,
     select_context,
     validate_citations,
@@ -86,23 +89,24 @@ def test_prompt_quotes_chunks_with_their_ids_and_resists_tag_injection() -> None
 
 
 @pytest.mark.parametrize(
-    ("text", "found"),
+    ("text", "status"),
     [
-        ('{"found": true, "answer": "A", "citations": ["x"]}', True),
-        ('```json\n{"found": false, "answer": "", "citations": []}\n```', False),
-        ('Sure! {"found": true, "answer": "A", "citations": []} Hope that helps.', True),
-        ('{"found": true, "answer": "A", "extra": 1}', True),
+        ('{"status": "full", "answer": "A", "citations": ["x"]}', "full"),
+        ('```json\n{"status": "none", "answer": "", "citations": []}\n```', "none"),
+        ('Sure! {"status": "partial", "answer": "A", "missing": "m"} Hope that helps.', "partial"),
+        ('{"status": "full", "extra": 1, "evidence": [{"chunk_id": "c", "quote": "q"}]}', "full"),
     ],
-)
-def test_parse_reply_accepts_the_expected_shape(text: str, found: bool) -> None:
+)  # fmt: skip
+def test_parse_reply_accepts_the_expected_shape(text: str, status: str) -> None:
     reply = parse_reply(text)
-    assert reply is not None and reply.found is found
+    assert reply is not None and reply.status == status
 
 
 @pytest.mark.parametrize(
     "text",
-    ["", "no json", "{", '{"found": "yes", "answer": "A"}', '{"answer": "A"}',
-     '{"found": true, "answer": 3}', '{"found": true, "citations": "abc"}', "[1, 2]"],
+    ["", "no json", "{", '{"status": "yes", "answer": "A"}', '{"answer": "A"}', '{"found": true}',
+     '{"status": "full", "answer": 3}', '{"status": "full", "citations": "abc"}',
+     '{"status": "full", "evidence": ["x"]}', "[1, 2]"],
 )  # fmt: skip
 def test_parse_reply_rejects_anything_else(text: str) -> None:
     assert parse_reply(text) is None
@@ -133,23 +137,110 @@ def test_chunks_of_one_section_make_one_citation() -> None:
     assert [(c.chunk_id, c.location) for c in got] == [("a2", "A > B"), ("a3", "A > C")]
 
 
-def test_a_normal_answer_has_checked_citations(index: tuple[Store, FakeEmbedder]) -> None:
+CORS_TEXT = "Allow a browser app on another origin to call the API by adding CORSMiddleware."
+
+
+def cors_reply(index: tuple[Store, FakeEmbedder], **overrides: object) -> str:
+    chunk_id = cors_chunk(index).chunk_id
+    fields: dict[str, object] = {
+        "status": "full",
+        "answer": "Add CORSMiddleware.",
+        "citations": [chunk_id],
+        "evidence": [(chunk_id, CORS_TEXT)],
+    }
+    return reply_json(**{**fields, **overrides})  # type: ignore[arg-type]
+
+
+def test_a_normal_answer_has_verified_evidence_and_checked_citations(
+    index: tuple[Store, FakeEmbedder],
+) -> None:
     store, embedder = index
     top = cors_chunk(index)
-    llm = FakeLLM(reply_json(True, "Add CORSMiddleware.", [top.chunk_id, "invented-id"]))
+    llm = FakeLLM(cors_reply(index, citations=[top.chunk_id, "invented-id"]))
     result = answer_question(QUESTION, store, embedder, llm, threshold=0.1)
-    assert result.found and result.reason is None
+    assert result.found and result.reason is None and result.status == "full"
     assert result.text == "Add CORSMiddleware."
     assert [(c.file, c.location) for c in result.citations] == [
         ("guides/cors.md", "CORS > Middleware")
     ]
     assert result.citations[0].link == "guides/cors.md#middleware"
+    assert [(e.file, e.quote) for e in result.evidence] == [("guides/cors.md", CORS_TEXT)]
     assert (result.provider, result.model, result.cached) == ("fake", "fake-1", False)
+    assert (result.llm_calls, result.escalated, result.dropped_quotes) == (1, False, 0)
     assert result.top_score == pytest.approx(top.score)
     assert top.chunk_id in result.context_ids
     assert len(llm.calls) == 1
     assert "CORSMiddleware" in llm.calls[0][1].content  # the chunk text reached the model
     assert "Question: " + QUESTION in llm.calls[0][1].content
+
+
+def test_quotes_are_matched_after_whitespace_normalisation(
+    index: tuple[Store, FakeEmbedder],
+) -> None:
+    store, embedder = index
+    chunk_id = cors_chunk(index).chunk_id
+    spaced = "Allow a browser   app on\nanother origin to call the API"
+    llm = FakeLLM(cors_reply(index, evidence=[(chunk_id, spaced)]))
+    result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
+    assert result.found and result.evidence[0].quote == normalise_space(spaced)
+
+
+def test_unverified_quotes_are_dropped_and_the_rest_kept(
+    index: tuple[Store, FakeEmbedder],
+) -> None:
+    store, embedder = index
+    chunk_id = cors_chunk(index).chunk_id
+    evidence = [
+        (chunk_id, CORS_TEXT),
+        (chunk_id, "CORSMiddleware lets any origin call the API"),  # reworded: not in the chunk
+        ("not-a-chunk", CORS_TEXT),  # a chunk it was never shown
+        (chunk_id, "CORS"),  # too short to prove anything
+    ]
+    result = answer_question(
+        QUESTION, store, embedder, FakeLLM(cors_reply(index, evidence=evidence)), threshold=0.0
+    )
+    assert result.found and len(result.evidence) == 1 and result.dropped_quotes == 3
+
+
+def test_an_answer_with_no_verified_quote_becomes_none(
+    index: tuple[Store, FakeEmbedder],
+) -> None:
+    store, embedder = index
+    chunk_id = cors_chunk(index).chunk_id
+    llm = FakeLLM(cors_reply(index, evidence=[(chunk_id, "Confident but invented sentence.")]))
+    result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
+    assert (result.found, result.reason, result.text) == (False, "no_verified_evidence", NOT_FOUND)
+    assert (result.status, result.evidence, result.dropped_quotes) == ("none", (), 1)
+    no_quotes = FakeLLM(cors_reply(index, evidence=[]))
+    again = answer_question(QUESTION, store, embedder, no_quotes, threshold=0.0)
+    assert again.reason == "no_verified_evidence" and again.dropped_quotes == 0
+
+
+def test_a_partial_answer_says_what_is_missing(index: tuple[Store, FakeEmbedder]) -> None:
+    store, embedder = index
+    llm = FakeLLM(
+        cors_reply(index, status="partial", missing="The sources do not give the default age.")
+    )
+    result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
+    assert result.found and result.status == "partial"
+    assert result.text == (
+        "Add CORSMiddleware.\n\n"
+        "Not covered by the documents: The sources do not give the default age."
+    )
+    assert result.missing == "The sources do not give the default age."
+    # "missing" means nothing on a full answer.
+    full = answer_question(
+        QUESTION, store, embedder, FakeLLM(cors_reply(index, missing="ignored")), threshold=0.0
+    )
+    assert full.text == "Add CORSMiddleware." and full.missing == ""
+
+
+def test_citations_follow_the_verified_evidence(index: tuple[Store, FakeEmbedder]) -> None:
+    store, embedder = index
+    # Citing only a chunk with no quote is repaired to the chunk that has one.
+    llm = FakeLLM(cors_reply(index, citations=["made-up"]))
+    result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
+    assert [c.file for c in result.citations] == ["guides/cors.md"]
 
 
 def test_a_weak_best_match_refuses_without_asking_the_model(
@@ -159,7 +250,7 @@ def test_a_weak_best_match_refuses_without_asking_the_model(
     llm = FakeLLM(reply_json(True, "should not be used", []))
     result = answer_question(QUESTION, store, embedder, llm, threshold=0.99)
     assert (result.found, result.reason, result.text) == (False, "low_score", NOT_FOUND)
-    assert result.citations == () and result.provider is None
+    assert result.citations == () and result.provider is None and result.llm_calls == 0
     assert not llm.calls
 
 
@@ -167,32 +258,21 @@ def test_the_model_can_say_not_found(index: tuple[Store, FakeEmbedder]) -> None:
     store, embedder = index
     result = answer_question(QUESTION, store, embedder, FakeLLM(reply_json(False)), threshold=0.0)
     assert (result.found, result.reason, result.text) == (False, "model_not_found", NOT_FOUND)
-    assert result.provider == "fake"
-
-
-def test_an_answer_citing_nothing_it_was_shown_is_not_found(
-    index: tuple[Store, FakeEmbedder],
-) -> None:
-    store, embedder = index
-    llm = FakeLLM(reply_json(True, "Confident but unsupported.", ["made-up", "also-made-up"]))
-    result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
-    assert (result.found, result.reason, result.text) == (False, "no_valid_citations", NOT_FOUND)
-    assert result.citations == ()
+    assert result.provider == "fake" and result.status == "none"
 
 
 def test_found_with_no_text_is_not_found(index: tuple[Store, FakeEmbedder]) -> None:
     store, embedder = index
-    llm = FakeLLM(reply_json(True, "   ", [cors_chunk(index).chunk_id]))
+    llm = FakeLLM(cors_reply(index, answer="   "))
     assert answer_question(QUESTION, store, embedder, llm, threshold=0.0).reason == "empty_answer"
 
 
 def test_bad_json_is_retried_once_with_a_correction(index: tuple[Store, FakeEmbedder]) -> None:
     store, embedder = index
-    good = reply_json(True, "Fixed.", [cors_chunk(index).chunk_id])
-    llm = FakeLLM("sorry, here you go: not json", good)
+    llm = FakeLLM("sorry, here you go: not json", cors_reply(index, answer="Fixed."))
     result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
     assert result.found and result.text == "Fixed."
-    assert len(llm.calls) == 2
+    assert len(llm.calls) == 2 and result.llm_calls == 2
     retry = llm.calls[1]
     assert [m.role for m in retry[-2:]] == ["assistant", "user"]
     assert retry[-2].content == "sorry, here you go: not json"
@@ -206,6 +286,95 @@ def test_bad_json_twice_is_a_refusal_not_a_crash(index: tuple[Store, FakeEmbedde
     result = answer_question(QUESTION, store, embedder, llm, threshold=0.0)
     assert (result.found, result.reason) == (False, "invalid_output")
     assert len(llm.calls) == 2  # one retry, no more
+
+
+# -- escalation --------------------------------------------------------------------------------
+
+ALWAYS = EscalationPolicy(0.0, 0.0)
+
+
+def test_a_confident_none_is_retried_once_with_the_stronger_model(
+    index: tuple[Store, FakeEmbedder], caplog: pytest.LogCaptureFixture
+) -> None:
+    store, embedder = index
+    weak = FakeLLM(reply_json(False), name="weak", model="w-1")
+    strong = FakeLLM(cors_reply(index), name="strong", model="s-1")
+    with caplog.at_level("INFO", logger="docs_index.answer"):
+        result = answer_question(
+            QUESTION, store, embedder, weak, threshold=0.0, strong_llm=strong, escalation=ALWAYS
+        )
+    assert result.found and result.escalated and result.llm_calls == 2
+    assert (result.provider, result.model) == ("strong", "s-1")
+    assert result.latency_seconds == pytest.approx(1.0)
+    assert len(weak.calls) == 1 and len(strong.calls) == 1
+    assert strong.calls[0] == weak.calls[0]  # the same prompt
+    assert "escalating to strong" in caplog.text
+
+
+def test_escalation_that_also_says_none_is_a_refusal_with_both_calls_counted(
+    index: tuple[Store, FakeEmbedder],
+) -> None:
+    store, embedder = index
+    result = answer_question(
+        QUESTION, store, embedder, FakeLLM(reply_json(False)), threshold=0.0,
+        strong_llm=FakeLLM(reply_json(False), name="strong"), escalation=ALWAYS,
+    )  # fmt: skip
+    assert (result.found, result.escalated, result.llm_calls) == (False, True, 2)
+    assert result.reason == "model_not_found"
+
+
+def test_escalation_also_covers_unverified_evidence(index: tuple[Store, FakeEmbedder]) -> None:
+    store, embedder = index
+    invented = cors_reply(index, evidence=[(cors_chunk(index).chunk_id, "An invented sentence.")])
+    result = answer_question(
+        QUESTION, store, embedder, FakeLLM(invented), threshold=0.0,
+        strong_llm=FakeLLM(cors_reply(index), name="strong"), escalation=ALWAYS,
+    )  # fmt: skip
+    assert result.found and result.escalated and result.dropped_quotes == 1
+
+
+@pytest.mark.parametrize(
+    "case", ["answered", "partial", "weak_retrieval", "no_policy", "no_strong_model"]
+)
+def test_escalation_only_happens_when_it_should(
+    index: tuple[Store, FakeEmbedder], case: str
+) -> None:
+    store, embedder = index
+    first = {
+        "answered": cors_reply(index),
+        "partial": cors_reply(index, status="partial", missing="m"),
+    }.get(case, reply_json(False))
+    strong = FakeLLM(cors_reply(index), name="strong")
+    policy: EscalationPolicy | None = ALWAYS
+    if case == "weak_retrieval":
+        policy = EscalationPolicy(1.1, 0.0)
+    kwargs = {"strong_llm": strong, "escalation": policy}
+    if case == "no_policy":
+        kwargs["escalation"] = None
+    if case == "no_strong_model":
+        kwargs["strong_llm"] = None
+    result = answer_question(QUESTION, store, embedder, FakeLLM(first), threshold=0.0, **kwargs)  # type: ignore[arg-type]
+    assert not result.escalated and not strong.calls and result.llm_calls == 1
+
+
+def test_a_low_score_refusal_never_escalates(index: tuple[Store, FakeEmbedder]) -> None:
+    store, embedder = index
+    strong = FakeLLM(cors_reply(index))
+    result = answer_question(
+        QUESTION, store, embedder, FakeLLM(reply_json(False)), threshold=0.99,
+        strong_llm=strong, escalation=ALWAYS,
+    )  # fmt: skip
+    assert result.reason == "low_score" and not strong.calls
+
+
+def test_keyword_coverage_and_the_policy() -> None:
+    context = [hit("a", "a.md", text="Use CORSMiddleware to allow another origin"),
+               hit("b", "b.md", text="Pass allow_origins=['*'] in 0.162.6")]  # fmt: skip
+    assert keyword_coverage("allow origins CORSMiddleware", context) == pytest.approx(2 / 3)
+    assert keyword_coverage("fixed in 0.162.6?", context) == pytest.approx(0.5)
+    assert keyword_coverage("the of", context) == 0.0
+    policy = EscalationPolicy(0.7, 0.5)
+    assert policy(0.7, 0.5) and not policy(0.69, 0.9) and not policy(0.9, 0.49)
 
 
 def test_provider_failure_propagates(index: tuple[Store, FakeEmbedder]) -> None:
@@ -232,7 +401,7 @@ def test_retrieved_text_cannot_trigger_anything(index: tuple[Store, FakeEmbedder
 
 def test_format_answer_lists_sources_with_links(index: tuple[Store, FakeEmbedder]) -> None:
     store, embedder = index
-    llm = FakeLLM(reply_json(True, "Use it.", [cors_chunk(index).chunk_id]))
+    llm = FakeLLM(cors_reply(index, answer="Use it."))
     text = format_answer(answer_question(QUESTION, store, embedder, llm, threshold=0.0))
     assert text.startswith("Use it.\n\nSources:\n  [1] guides/cors.md  [CORS > Middleware]")
     assert text.endswith("->  guides/cors.md#middleware")
@@ -255,9 +424,9 @@ def test_ask_command(
     store = Store.open(db)
     chunk_id = search(store, FakeEmbedder("BAAI/bge-small-en-v1.5"), QUESTION, 1)[0].chunk_id
     store.close()
-    llm = FakeLLM(reply_json(True, "Add CORSMiddleware.", [chunk_id]))
+    llm = FakeLLM(reply_json("full", "Add CORSMiddleware.", [chunk_id], [(chunk_id, CORS_TEXT)]))
     monkeypatch.setattr(
-        cli, "build_chain", lambda _settings, cache=None: FallbackChain([llm], cache)
+        cli, "build_chain", lambda _settings, cache=None, **_: FallbackChain([llm], cache)
     )
     capsys.readouterr()
 
@@ -274,7 +443,7 @@ def test_ask_command(
 
     assert main(["ask", QUESTION, "--db", str(tmp_path / "none.db")]) == 2
     down = FallbackChain([FakeLLM(ProviderError("down"), name="x")])
-    monkeypatch.setattr(cli, "build_chain", lambda _settings, cache=None: down)
+    monkeypatch.setattr(cli, "build_chain", lambda _settings, cache=None, **_: down)
     assert main(["ask", QUESTION, "--db", str(db), "--threshold", "0"]) == 3
     assert "no LLM provider answered" in capsys.readouterr().err
     assert main(["ask", " ", "--db", str(db)]) == 2

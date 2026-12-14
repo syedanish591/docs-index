@@ -20,7 +20,7 @@ from eval.questions import Question
 from eval.run import ANSWERS_END, ANSWERS_START, extract_answers_section
 from eval.tune_threshold import Scored, pick, render, sweep
 
-from docs_index.answer import NOT_FOUND, Answer, Citation
+from docs_index.answer import NOT_FOUND, Answer, Citation, Evidence
 from docs_index.indexer import index_folder
 from docs_index.llm import AllProvidersFailed, FallbackChain
 from docs_index.store import Store
@@ -215,11 +215,18 @@ def test_main_end_to_end_with_a_fake_model_and_provider(
     ]  # fmt: skip
     questions = tmp_path / "q.jsonl"
     questions.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-    llm = FakeLLM(reply_json(True, "Use CORSMiddleware.", [chunk_id]))
+    llm = FakeLLM(
+        reply_json(
+            "full",
+            "Use CORSMiddleware.",
+            [chunk_id],
+            [(chunk_id, "Use CORSMiddleware for another origin.")],
+        )
+    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(eval_answers, "FastEmbedder", lambda *_: embedder)
     monkeypatch.setattr(
-        eval_answers, "build_chain", lambda _s, cache=None: FallbackChain([llm], cache)
+        eval_answers, "build_chain", lambda _s, cache=None, **_: FallbackChain([llm], cache)
     )
     out, held = tmp_path / "results.md", tmp_path / "held.md"
     base = [
@@ -257,9 +264,11 @@ def test_main_end_to_end_with_a_fake_model_and_provider(
     assert "held out" not in out.read_text(encoding="utf-8")
 
     forged = FakeLLM(reply_json(True, "Use CORSMiddleware.", ["nope"]))
-    monkeypatch.setattr(eval_answers, "build_chain", lambda _s, cache=None: FallbackChain([forged]))
+    monkeypatch.setattr(
+        eval_answers, "build_chain", lambda _s, cache=None, **_: FallbackChain([forged])
+    )
     assert main([*base, "--no-cache", "--out", str(out), "--threshold", "0.1"]) == 0  # all dropped
-    monkeypatch.setattr(eval_answers, "build_chain", lambda _s, cache=None: FallbackChain([]))
+    monkeypatch.setattr(eval_answers, "build_chain", lambda _s, cache=None, **_: FallbackChain([]))
     assert main([*base, "--out", str(out)]) == 2
     assert "no LLM provider configured" in capsys.readouterr().err
 
@@ -277,7 +286,7 @@ def test_an_invalid_citation_makes_the_run_fail(
     monkeypatch.setattr(eval_answers, "FastEmbedder", lambda *_: None)
     monkeypatch.setattr(eval_answers, "answer_question", lambda *_a, **_k: bad)
     monkeypatch.setattr(
-        eval_answers, "build_chain", lambda _s, cache=None: FallbackChain([FakeLLM("x")])
+        eval_answers, "build_chain", lambda _s, cache=None, **_: FallbackChain([FakeLLM("x")])
     )
     questions = tmp_path / "q.jsonl"
     questions.write_text(json.dumps(_row()) + "\n", encoding="utf-8")
@@ -289,6 +298,9 @@ class _Closable:
     def close(self) -> None:
         pass
 
+    def chunks(self) -> list[object]:
+        return []
+
 
 def _row() -> dict[str, object]:
     return {
@@ -296,3 +308,81 @@ def _row() -> dict[str, object]:
         "expected_location": ["X"], "key_facts": ["Fact"], "answerable": True,
         "multi_doc": False, "held_out": False, "paraphrase": False, "comment": "c",
     }  # fmt: skip
+
+
+# -- evidence, calls and escalation metrics ------------------------------------------------------
+
+
+def evidenced(quote: str, *, escalated: bool = False, calls: int = 1, dropped: int = 0) -> Answer:
+    return Answer(
+        "q", True, "The answer mentions CORSMiddleware.",
+        (Citation("id1", CORS, LOCATION, "x"),), None, 0.8, "gemini", "g-1", 1.5, False, (),
+        "partial", (Evidence("id1", CORS, LOCATION, quote),), "x", dropped, calls, escalated,
+    )  # fmt: skip
+
+
+def test_quotes_are_rechecked_against_the_stored_chunk_text() -> None:
+    texts = {"id1": "Use  CORSMiddleware\nfor another origin."}
+    answers = iter(
+        [
+            evidenced("Use CORSMiddleware for another origin.", escalated=True, calls=2, dropped=1),
+            evidenced("A sentence the chunk never contained."),
+        ]
+    )
+    report = evaluate_answers(
+        [question(id="a"), question(id="b")], lambda _q: next(answers), CORPUS, "x",
+        chunk_text=texts.get,
+    )  # fmt: skip
+    assert report.unverified_quotes == 1 and report.unverified[0].startswith("b:")
+    assert (report.llm_calls_total, report.calls_per_question) == (3, 1.5)
+    assert (report.escalations, report.escalation_rescues, report.dropped_quotes) == (1, 1, 1)
+    assert (report.full_answers, report.partial_answers) == (0, 2)
+    text = render_answers(report, 0.66)
+    assert (
+        "Quotes not found in their chunk: dropped by the check / left in final answers | 1 / 1"
+        in text
+    )
+    assert "LLM calls per question | 1.50" in text
+    assert "Answerable questions answered: full / partial | 0 / 2 of 2" in text
+    assert "Escalations to the stronger models (answered afterwards, answerable) | 1 (1)" in text
+    assert "Unverified quotes in final answers: b:" in text
+
+
+def test_a_quote_with_no_chunk_text_to_check_counts_as_unverified() -> None:
+    report = evaluate_answers([question()], lambda _q: evidenced("Use CORSMiddleware"), CORPUS)
+    assert report.unverified_quotes == 1
+
+
+def test_spread_reports_calls_quotes_and_latency() -> None:
+    answers = [
+        evaluate_answers([question()], lambda _q: evidenced("Use CORSMiddleware"), CORPUS)
+        for _ in range(2)
+    ]
+    spread = render_spread(answers)
+    for name in (
+        "LLM calls per question",
+        "Unverified quotes in final answers (count)",
+        "Partial answers (answerable)",
+        "Escalations",
+        "LLM latency per question, median (s)",
+    ):
+        assert f"| {name} |" in spread
+
+
+def test_escalation_tuning_picks_the_most_answerable_with_no_unanswerable_flagged() -> None:
+    from eval.tune_escalation import Confidence, grid, pick
+    from eval.tune_escalation import render as render_escalation
+
+    rows = [
+        Confidence(question(id="a1"), 0.85, 0.9),
+        Confidence(question(id="a2"), 0.80, 0.5),
+        Confidence(question(id="a3"), 0.70, 0.9),
+        Confidence(unanswerable(), 0.78, 0.9),
+    ]
+    cells = grid(rows, [0.70, 0.79, 0.82], [0.0, 0.5, 0.95])
+    best = pick(cells)
+    assert (best.similarity, best.coverage) == (0.79, 0.5)  # a1 and a2; never the 0.78 one
+    assert (best.answerable_flagged, best.unanswerable_flagged) == (2, 0)
+    assert pick(cells, max_unanswerable=1).answerable_flagged == 3
+    table = render_escalation(cells, best, rows)
+    assert "**2/0**" in table and "a1 (0.85, 0.90)" in table and "u1 (0.78, 0.90)" in table
