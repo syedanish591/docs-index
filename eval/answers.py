@@ -214,7 +214,7 @@ def _counts(counter: Counter[str]) -> str:
     return ", ".join(f"{name} {count}" for name, count in sorted(counter.items())) or "none"
 
 
-def render_answers(report: AnswerReport, threshold: float) -> str:
+def render_answers(report: AnswerReport, threshold: float, scope: str = "dev") -> str:
     latencies = sorted(report.latencies)
     p95 = latencies[int(0.95 * (len(latencies) - 1))] if latencies else 0.0
     median = statistics.median(latencies) if latencies else 0.0
@@ -254,7 +254,7 @@ def render_answers(report: AnswerReport, threshold: float) -> str:
         ("Replies served from the cache", f"{report.cached}/{report.llm_calls}"),
     ]
     lines = [
-        f"## Answer evaluation (dev questions: {report.answerable} answerable, "
+        f"## Answer evaluation ({scope} questions: {report.answerable} answerable, "
         f"{report.unanswerable} unanswerable)",
         "",
         f"System under test: **{report.label}**, refusal threshold {threshold:.2f} on the best "
@@ -431,7 +431,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cache is not None:
             cache.close()
     report = reports[-1]
-    section = render_answers(report, threshold)
+    section = render_answers(report, threshold, "held-out" if args.include_held_out else "dev")
     if len(reports) > 1:
         section += "\n\n" + render_spread(reports)
     print(section)

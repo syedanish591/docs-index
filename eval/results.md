@@ -166,6 +166,15 @@ not comparable question for question.
 | 2026-12-13 | q51 added (Elasticsearch, unanswerable, ABSENT: elasticsearch; opensearch) | Keeps 10 unanswerable questions. Both terms grep to zero hits in `corpus/`; checked by `eval.verify_questions`. Total is now 51 (dev 41: 33 answerable, 8 unanswerable). |
 | 2026-12-13 | q52 added ("How do I run code after returning a response?", howto, `fastapi/tutorial/background-tasks.md`, location `Background Tasks`, not a paraphrase); q04 (password hashing algorithm, an easy direct lookup) removed | q52 was added because semantic-only search ranked this page 4th or lower in a manual test through Claude Desktop, so it is a real case the dev set did not cover. q04 is replaced so the totals stay balanced (51 questions, 10 unanswerable, 10 multi-document, 10 held out; dev 41: 33 answerable, 8 unanswerable). Scores before and after are not comparable. |
 | 2026-12-14 | q53 to q60 added (multi-document, each a release-notes entry plus the page that documents the feature); q07, q10, q13, q16, q17, q18, q20, q28 removed (single-document questions that ranked first with every search mode) | Dev multi- document questions go from 8 to 16 so a change of 1 question moves the rate by 0.06 instead of 0.125. Totals stay 51 (dev 41: 33 answerable, 8 unanswerable; 18 multi- document, 10 held-out). Scores before and after are not comparable; the ablation reruns every setup on the new set. |
+| 2026-12-14 | q45 (built-in response caching decorator) kept as unanswerable; no label change | Re-read in the M7 follow-ups because every run answered it. The corpus never says whether FastAPI has a response-caching decorator (`cache` appears only for dependency caching and CI), so the label is right. The model answers "No ... only a per-request dependency cache" from general knowledge and cites the 0.28.0 release note, which supports only the dependency-cache half. That is an unsupported negative claim, a model fault, not a label fault: it is on the regression list below. |
+
+### Known answer failures (regression list)
+
+Questions the pipeline answers although the corpus cannot support the answer. Relabelling would hide them; they are tracked so a prompt change that fixes or worsens them is visible.
+
+| Question | Failure | Since |
+|---|---|---|
+| q45 | Asserts a negative (no response-caching decorator) from outside knowledge and cites a release-note chunk that supports only the dependency-cache part | every run since M4 |
 
 <!-- answers:start -->
 ## Answer evaluation (dev questions: 33 answerable, 8 unanswerable)

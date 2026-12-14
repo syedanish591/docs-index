@@ -55,7 +55,7 @@ Answers, mean of 3 fresh runs, same questions (ADR 0010):
 | Invalid citations / unverified quotes in final answers | 0 / n.a. | 0 / 0 |
 | LLM calls per question | 1.00 | 1.02 (escalation never fired) |
 
-Held-out (not re-run in the second pass; the first-pass result is in `eval/results-heldout.md`).
+Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results-heldout.md`, comparison on top): hit @5 8/8 and location 6/8 unchanged, multi-document files 1/2 to 2/2, correct refusal 2/2. Answers were not comparable: Gemini hit quota, Groq answered 9 of 10; false refusal 2/8 to 3/8. No sign of overfitting in retrieval.
 
 ## Decisions log
 
@@ -96,7 +96,7 @@ Held-out (not re-run in the second pass; the first-pass result is in `eval/resul
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
-- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. Hybrid search fixed the release-notes false refusals but total false refusals stayed at 5/33 (ADR 0009). Multi-document recall was fixed with decomposition and a changelog stream (ADR 0009 addendum); the 4 whole-question lead hits and the changelog word list are fitted to this corpus.
+- The retrieval score alone cannot refuse FastAPI-adjacent questions (0.72-0.78 vs answerable 0.68-0.89); the model's found=false does it. Hybrid search fixed the release-notes false refusals but total false refusals stayed at 5/33 (ADR 0009). Multi-document recall was fixed with decomposition and a changelog stream (ADR 0009 addendum); the 4 whole-question lead hits and the changelog word list are fitted to this corpus but are now settings (`WHOLE_QUESTION_LEAD`, `CHANGELOG_PATH_PATTERNS`). q45 stays unanswerable: the model asserts a negative from outside knowledge (eval regression list).
 - Groq free tier is limited by tokens per minute (8,000): about 3 prompts a minute; it is a fallback, not a workhorse. phi3:mini aborts on 3 dev questions (token repeat) and is over 10x slower.
 - Key-fact matcher is lenient on plurals (ADR 0006). Model names change often (gemini-2.5-flash is already gone for new users).
 - Comparison index times were measured on a busy laptop and are rough.
@@ -114,11 +114,14 @@ Held-out (not re-run in the second pass; the first-pass result is in `eval/resul
 
 ## Session log (newest first)
 
+### 2026-12-14: milestone 7 follow-ups (m7-followups)
+- Held-out re-run once (comparison in `eval/results-heldout.md`); q45 label verified correct, model fault recorded in the eval regression list; changelog words and lead size moved into settings with tests; held-out answer report heading said "dev" (fixed).
+
 ### 2026-12-14: milestone 7, second pass: multi-doc retrieval and over-refusal (m7-hybrid)
 - Dev set: 8 multi-document questions added (q53 to q60), 8 easy single-document ones removed. Re-measured the M7 answer flow on it first (false refusal 0.202).
 - Added `decompose.py`, `Filters.path_contains`, weighted RRF, `eval/ablation.py --only decomposition`; evidence-first prompt with `status`, verbatim quote checks, escalation (`eval/tune_escalation.py`), LLM calls per question in the eval, ADR 0010.
 - Decomposition alone changed nothing (the release-notes chunk ranks below topic pages); a changelog-only stream did (0.562 to 0.812), and it needed the whole question's top 4 kept first to avoid losing q12. Escalation never triggered on dev.
-- Held-out not re-run. Left: merge, then M8. Open: escalation is untested on real data (it never fired); re-run held-out once at the end of the project.
+- Held-out not re-run. Left: merge, then M8. Open: escalation is untested on real data (it never fired).
 
 ### 2026-12-14: milestone 7, hybrid search (m7-hybrid)
 - Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.
