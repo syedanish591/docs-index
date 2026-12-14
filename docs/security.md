@@ -62,7 +62,7 @@ downloaded PDF, a shared drive, upstream docs).
 | Token guessing | At least 16 characters (`openssl rand -hex 32` gives 64); constant-time comparison of digests; the rate limit sits in front of the check, so guesses are throttled to the same budget as any request; failures are logged as `auth_failed` with the request id, never with the token |
 | Token in logs | Never logged; registered with the log scrubber so a value that slips into a message is masked anyway; `Authorization` and `token` fields are redacted by name |
 | What a holder can do | Read the indexed documents and the index status, nothing else. They cannot write, delete, run anything or read outside the root. Rotate by changing `MCP_TOKEN` and restarting (Secret Manager on Cloud Run) |
-| Leaked LLM keys | Environment only, `SecretStr` in settings, redacted from provider error bodies, never in logs or the cache; `.env` is in `.gitignore`; gitleaks scans the history |
+| Leaked LLM keys | Environment only, `SecretStr` in settings, redacted from provider error bodies, never in logs or the cache; `.env` is in `.gitignore`; gitleaks scans new commits |
 
 ## Checklist (milestone 8)
 
@@ -75,7 +75,7 @@ downloaded PDF, a shared drive, upstream docs).
 | HTTP: per-client rate limit, request size limit | done | `http_layer.py` |
 | Structured JSON logs with request ids (query, scores, chunks, provider, tokens, timings; no text or secrets) | done | `observability.py`, events `search`, `answer`, `llm_call`, `tool_call`, `http_request` |
 | `/health` | done | `GET /health` (no token; says only ok or unavailable, and the version) |
-| CI: secret scanning | done | `.github/workflows/security.yml` (gitleaks, full history) |
+| CI: secret scanning | done | `.github/workflows/security.yml` (gitleaks on the commits of each push and pull request; the history before milestone 8 has not been scanned, see limitation 12) |
 | CI: dependency audit | done | same file (`pip-audit`) and `make audit` |
 | CI: Actions pinned to SHAs | done | all three workflows |
 | Dependabot | done | `.github/dependabot.yml` (uv and github-actions, weekly) |
@@ -129,7 +129,7 @@ Each is a decision, not an oversight; the reason is given.
 11. **Time of check to time of use on paths.** A path is resolved and then opened; an attacker who
     can write inside the indexed folder could race a swap. Such an attacker can already put any file
     in the corpus, so the gain is small.
-12. **Dependency audit knows only published advisories**, and gitleaks only known secret shapes.
+12. **Dependency audit knows only published advisories**, and gitleaks only known secret shapes. The gitleaks action checks the commits of each push or PR; a scan of the older history has not been run (the sandbox refused to run a downloaded gitleaks binary locally), so run `gitleaks git .` once before publishing the repository widely.
 13. **The hosted demo is not built yet** (milestone 9): container hardening, Secret Manager and the
     Cloud Run limits will be added to this page then.
 14. **Injected text can make a provider's JSON mode fail.** Groq rejected 4 of 7 requests on the poisoned corpus (HTTP 400, empty generation) and 0 of 8 on clean questions. The fallback chain then asks the next provider, so an answer still comes, but an attacker can push traffic to the slower or weaker provider and spend the free-tier budget. Not fixed: a retry without JSON mode would give up the format guarantee the quote check relies on.

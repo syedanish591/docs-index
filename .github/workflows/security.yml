@@ -1,6 +1,7 @@
 name: Security
 
-# Secret scanning over the whole git history, and an audit of the locked dependencies against the
+# Secret scanning of the commits each push or pull request brings (gitleaks-action scans the
+# range, not the whole history; the first run on a pull request saw 4 commits), and an audit of the locked dependencies against the
 # public vulnerability databases. It also runs weekly: a new advisory can appear for a dependency
 # nobody has touched. Every action is pinned to a commit SHA (the comment names the release);
 # Dependabot proposes updates to both the SHAs and the lock file.
@@ -30,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0 # the whole history: a secret removed later is still leaked
+          fetch-depth: 0 # the commits, not only the tip: a secret removed later is still leaked
           persist-credentials: false
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:

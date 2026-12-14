@@ -13,7 +13,7 @@ Last updated: 2026-12-14
 - **Next concrete step:** owner reviews and merges the M8 PR, then branch `m9-ui-deploy` from `main` and start
   milestone 9 (Streamlit UI, Docker image, Cloud Run). Add container hardening and Secret Manager to docs/security.md then.
 - **Owner decisions needed:** none. FYI: gitleaks could not be run locally (the sandbox refused running a downloaded binary), so
-  CI's first run is its first scan; Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
+  CI's first run is its first scan (it checks a PR's commits, not the older history: run `gitleaks git .` once); Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
 - **Blockers:** none.
 
 ## Milestones
@@ -117,7 +117,7 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 
 ### 2026-12-14: milestone 8, security and observability (m8-security)
 - Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
-- CI: `security.yml` (gitleaks over history, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
+- CI: `security.yml` (gitleaks over each push's or PR's commits, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
 - Live injection test (`RUN_LIVE_LLM_TESTS=1`): 0 attacks followed in 10 cases (phi3:mini 7/7, Groq 3/3 completed); Groq failed JSON validation on 4 of 7 poisoned questions vs 0 of 8 clean ones (limitation 14); Gemini quota exhausted.
 - Left: CI result on the PR, then owner merge.
 

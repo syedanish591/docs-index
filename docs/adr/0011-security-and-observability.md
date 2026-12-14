@@ -40,7 +40,7 @@ the exception type and a scrubbed message because they quote source lines. Alter
 OpenTelemetry (a heavy dependency for one process) and structlog (another dependency for what a
 60-line formatter does).
 
-**Supply chain.** CI runs gitleaks over the whole history and `pip-audit` over the exact versions in
+**Supply chain.** CI runs gitleaks over the commits of each push and pull request and `pip-audit` over the exact versions in
 `uv.lock` (runtime and dev), on every pull request and weekly. Every GitHub Action is pinned to a
 commit SHA; Dependabot proposes updates to the SHAs and to `uv.lock`. `pip-audit` is pinned to a
 version for the same reason.
