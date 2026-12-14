@@ -107,10 +107,12 @@ class VectorRecord:
 
 @dataclass(frozen=True, slots=True)
 class Filters:
-    """Restrict a search. ``path_prefix`` matches the start of the document path."""
+    """Restrict a search. ``path_prefix`` matches the start of the document path;
+    ``path_contains`` keeps documents whose lower-cased path contains any of the words."""
 
     path_prefix: str | None = None
     document_types: frozenset[DocumentType] | None = None
+    path_contains: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +472,10 @@ def _filter_condition(
         marks = ",".join("?" * len(filters.document_types))
         conditions.append(f"{alias}.type IN ({marks})")
         params += sorted(t.value for t in filters.document_types)
+    if filters.path_contains:
+        anywhere = " OR ".join(f"instr(lower({alias}.path), ?) > 0" for _ in filters.path_contains)
+        conditions.append(f"({anywhere})")
+        params += [word.lower() for word in filters.path_contains]
     return (" AND ".join(conditions), params) if conditions else None
 
 

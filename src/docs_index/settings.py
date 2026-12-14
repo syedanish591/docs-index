@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from docs_index.rerank import DEFAULT_RERANK_MODEL
+from docs_index.search import SearchOptions
 
 # Every provider speaks the OpenAI-compatible chat completions protocol (checked 2026-12-13).
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -22,11 +23,18 @@ OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 DEFAULT_OLLAMA_MODEL = "phi3:mini"
+# The stronger models used for the one escalation retry (ADR 0010); both are on the free tiers.
+DEFAULT_GEMINI_STRONG_MODEL = "gemini-3.5-flash"
+DEFAULT_GROQ_STRONG_MODEL = "openai/gpt-oss-120b"
 
 # Best retrieval cosine similarity below which no answer is attempted: the highest value (on a 0.02
 # grid) that wrongly refuses no answerable dev question. Tuned on the dev questions only
 # (eval/tune_threshold.py, ADR 0006). It is tied to the default embedding model.
 DEFAULT_REFUSAL_THRESHOLD = 0.66
+# Retrieval confidence that justifies the escalation retry: no unanswerable dev question reaches it
+# (their best is 0.78; 0.02 of margin), 14 of 33 answerable ones do (eval/tune_escalation.py).
+DEFAULT_ESCALATION_SIMILARITY = 0.80
+DEFAULT_ESCALATION_COVERAGE = 0.4
 
 
 class Settings(BaseSettings):
@@ -62,6 +70,26 @@ class Settings(BaseSettings):
     mcp_port: int = Field(default=8765, ge=1, le=65535)
 
     refusal_threshold: float = Field(default=DEFAULT_REFUSAL_THRESHOLD, ge=-1, le=1)
+
+    # Search pipeline (ADR 0009). The RRF weight is a fallback: 1.0 treats the keyword and vector
+    # lists equally; above 1.0 the vector list counts more (it lowered hit rate on the dev set).
+    rrf_vector_weight: float = Field(default=1.0, gt=0)
+    decompose_questions: bool = True
+
+    # When the model answers "none" although retrieval looks confident, ask the stronger models once
+    # more. Confidence = best vector similarity and share of the question's words found in the
+    # sources, both tuned on the dev set (eval/tune_escalation.py, ADR 0010).
+    gemini_strong_model: str = DEFAULT_GEMINI_STRONG_MODEL
+    groq_strong_model: str = DEFAULT_GROQ_STRONG_MODEL
+    escalation_enabled: bool = True
+    escalation_min_similarity: float = Field(default=DEFAULT_ESCALATION_SIMILARITY, ge=0, le=1)
+    escalation_min_coverage: float = Field(default=DEFAULT_ESCALATION_COVERAGE, ge=0, le=1)
+
+    def search_options(self) -> SearchOptions:
+        """The search pipeline these settings describe."""
+        return SearchOptions(
+            vector_weight=self.rrf_vector_weight, decompose=self.decompose_questions
+        )
 
     # Cross-encoder rescoring of the best fused candidates. Off by default: on the dev set it cost
     # 0.4 to 1.7 s a query and did not improve hit rate or location hit (ADR 0009).
