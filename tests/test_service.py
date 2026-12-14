@@ -127,7 +127,9 @@ def test_serve_cli_starts_the_right_transport(
     monkeypatch.setattr(
         mcp_server,
         "serve_http",
-        lambda server, token, host, port: calls.append(("http", (token, host, port))),
+        lambda server, token, host, port, limits, health: calls.append(
+            ("http", (token, host, port))
+        ),
     )
     db = tmp_path / "i.db"
     Store.open(db).close()

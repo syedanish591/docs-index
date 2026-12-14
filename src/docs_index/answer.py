@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -23,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from docs_index.embeddings import Embedder
 from docs_index.keyword import query_terms
 from docs_index.llm import Completion, LLMProvider, Message
+from docs_index.observability import log_event, query_for_log
 from docs_index.rerank import Reranker
 from docs_index.search import SearchHit, SearchOptions, retrieve
 from docs_index.store import Store
@@ -150,6 +152,9 @@ class Answer:
     dropped_quotes: int = 0  # quotes the model gave that were not in their chunk
     llm_calls: int = 0  # requests made to the chain (a JSON retry or an escalation counts)
     escalated: bool = False  # the stronger models were asked after a "none"
+    prompt_tokens: int = 0  # as reported by the providers (0 when not reported or cached)
+    completion_tokens: int = 0
+    links_removed: int = 0  # URLs and images in the answer text that no source contained
 
 
 def select_context(
@@ -171,6 +176,39 @@ def select_context(
 def _quote(text: str) -> str:
     """Stop chunk text from opening or closing the tags that frame it (``<`` becomes U+2039)."""
     return _TAG.sub(lambda m: "\u2039" + m.group(0)[1:], text)
+
+
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_URL = re.compile(r"https?://[^\s)\]>\"'<]+", re.IGNORECASE)
+LINK_REMOVED = "[link removed]"
+
+
+def strip_unsupported_links(text: str, quotes: Sequence[str]) -> tuple[str, int]:
+    """Remove images, and URLs that no verified evidence quote contains, from an answer.
+
+    A document can tell the model to end its answer with a link (or an image whose address carries
+    data) so that whoever reads the answer is pointed at, or fetches, an attacker's URL. The test is
+    the evidence the answer rests on, not everything the model was shown: a URL inside a quote the
+    code verified is part of what the answer cites, and stays; any other is gone. Images always go:
+    a UI that renders Markdown would load them without a click. (A model that quotes a poisoned
+    sentence as evidence can still repeat that sentence's URL; docs/security.md lists this.)
+    """
+    known = "\n".join(quotes).lower()
+    removed = 0
+
+    def image(match: re.Match[str]) -> str:
+        nonlocal removed
+        removed += 1
+        return match.group(1)
+
+    def link(match: re.Match[str]) -> str:
+        nonlocal removed
+        if match.group(0).rstrip(".,;:!?").lower() in known:
+            return match.group(0)
+        removed += 1
+        return LINK_REMOVED
+
+    return _URL.sub(link, _IMAGE.sub(image, text)), removed
 
 
 def build_messages(question: str, context: Sequence[SearchHit]) -> list[Message]:
@@ -308,6 +346,8 @@ def _ask_model(
         retry.model,
         completion.latency_seconds + retry.latency_seconds,
         completion.cached and retry.cached,
+        completion.prompt_tokens + retry.prompt_tokens,
+        completion.completion_tokens + retry.completion_tokens,
     )
     return parse_reply(retry.text), merged, 2
 
@@ -375,7 +415,9 @@ def answer_question(
     prompt goes once to ``strong_llm``. Raises ``AllProvidersFailed`` only when no LLM provider can
     be reached.
     """
+    started = time.perf_counter()
     retrieval = retrieve(store, embedder, question, RETRIEVE_K, reranker=reranker, options=options)
+    retrieval_ms = round((time.perf_counter() - started) * 1000)
     hits = retrieval.hits
     # Refusal looks at the best vector similarity, not at the fused or reranked order: only that
     # score has a meaning the threshold was tuned on (ADR 0009).
@@ -383,14 +425,37 @@ def answer_question(
     context = select_context(hits)
     context_ids = tuple(h.chunk_id for h in context)
 
+    def finish(answer: Answer) -> Answer:
+        # One line per question: ids, files, scores, counts and timings; never chunk text.
+        log_event(
+            log, "answer",
+            query=query_for_log(question), outcome_status=answer.status, found=answer.found,
+            reason=answer.reason, top_score=round(top, 4),
+            retrieved=[
+                {"chunk_id": h.chunk_id, "file": h.file, "location": h.location,
+                 "score": round(h.score, 4)}
+                for h in context
+            ],
+            provider=answer.provider, model=answer.model, llm_calls=answer.llm_calls,
+            escalated=answer.escalated, cached=answer.cached,
+            prompt_tokens=answer.prompt_tokens, completion_tokens=answer.completion_tokens,
+            dropped_quotes=answer.dropped_quotes, links_removed=answer.links_removed,
+            retrieval_ms=retrieval_ms, llm_ms=round(answer.latency_seconds * 1000),
+            total_ms=round((time.perf_counter() - started) * 1000),
+        )  # fmt: skip
+        return answer
+
     if not hits or top < threshold:
-        return Answer(question, False, NOT_FOUND, (), "low_score", top, context_ids=context_ids)
+        return finish(
+            Answer(question, False, NOT_FOUND, (), "low_score", top, context_ids=context_ids)
+        )
 
     messages = build_messages(question, context)
     reply, completion, calls = _ask_model(llm, messages)
     judged = judge_reply(reply, context)
     dropped = judged.dropped
     latency = completion.latency_seconds
+    prompt_tokens, completion_tokens = completion.prompt_tokens, completion.completion_tokens
     escalated = False
     if (
         judged.status == "none"
@@ -406,22 +471,28 @@ def answer_question(
         reply, strong, more = _ask_model(strong_llm, messages)
         calls += more
         latency += strong.latency_seconds
+        prompt_tokens += strong.prompt_tokens
+        completion_tokens += strong.completion_tokens
         completion = strong
         judged = judge_reply(reply, context)
         dropped += judged.dropped
     cached = completion.cached
 
     if judged.status == "none":
-        return Answer(
+        refused = Answer(
             question, False, NOT_FOUND, (), judged.reason, top,
             completion.provider, completion.model, latency, cached, context_ids,
-            "none", (), "", dropped, calls, escalated,
+            "none", (), "", dropped, calls, escalated, prompt_tokens, completion_tokens,
         )  # fmt: skip
+        return finish(refused)
     text = judged.answer
     if judged.status == "partial" and judged.missing:
         text += f"\n\nNot covered by the documents: {judged.missing}"
-    return Answer(
+    text, links_removed = strip_unsupported_links(text, [e.quote for e in judged.evidence])
+    answered = Answer(
         question, True, text, judged.citations, None, top,
         completion.provider, completion.model, latency, cached, context_ids,
         judged.status, judged.evidence, judged.missing, dropped, calls, escalated,
+        prompt_tokens, completion_tokens, links_removed,
     )  # fmt: skip
+    return finish(answered)

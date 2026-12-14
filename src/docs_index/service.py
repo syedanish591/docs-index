@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
@@ -22,16 +23,22 @@ from pydantic import BaseModel, Field
 from docs_index.embeddings import Embedder
 from docs_index.indexer import MAX_FILE_BYTES, Includes
 from docs_index.models import HEADING_SEPARATOR, DocumentType, Location, Status, sha256_hex
+from docs_index.observability import log_event, query_for_log
 from docs_index.parsers import Block, ParseError, parse
 from docs_index.rerank import Reranker
-from docs_index.search import Filters, ModelMismatchError, SearchOptions, search
+from docs_index.search import (
+    MAX_QUERY_CHARS,
+    Filters,
+    ModelMismatchError,
+    SearchOptions,
+    search,
+)
 from docs_index.store import Store
 from docs_index.sync import SyncSnapshot
 
 RESULT_CHARS = 8_000
 MAX_K = 20
 MAX_LIST_LIMIT = 200
-MAX_QUERY_CHARS = 1_000
 MAX_PATH_CHARS = 500
 MAX_LOCATION_CHARS = 500
 ENVELOPE_CHARS = 600  # room for the notice and the counters around the payload
@@ -273,6 +280,20 @@ class DocsService:
                 self._reranker = self._reranker_factory()
             return self._reranker
 
+    def healthy(self) -> bool:
+        """True when the index can be opened for reading (the /health check)."""
+        try:
+            store = self._open()
+        except ToolInputError:
+            return False
+        try:
+            store.status_counts()
+        except Exception:
+            return False
+        finally:
+            store.close()
+        return True
+
     def warm_up(self) -> None:
         """Load the models now, so the first search does not pay for them."""
         try:
@@ -301,6 +322,7 @@ class DocsService:
         if not 1 <= k <= MAX_K:
             raise ToolInputError(f"k must be between 1 and {MAX_K}")
         filters = Filters(_clean_prefix(path_prefix), frozenset({type}) if type else None)
+        started = time.perf_counter()
         store = self._open()
         try:
             hits = search(
@@ -342,6 +364,18 @@ class DocsService:
             break
         omitted = len(hits) - len(results)
         cut = any(r.text_truncated for r in results)
+        log_event(
+            logging.getLogger(__name__), "search",
+            query=query_for_log(query), k=k, path_prefix=path_prefix,
+            type=type.value if type else None,
+            returned=len(results), omitted=omitted,
+            chosen=[
+                {"chunk_id": h.chunk_id, "file": h.file, "location": h.location,
+                 "score": _r(h.score)}
+                for h in hits[: len(results)]
+            ],
+            retrieval_ms=round((time.perf_counter() - started) * 1000),
+        )  # fmt: skip
         return SearchResponse(
             results=results, truncated=bool(omitted or cut), omitted_results=omitted
         )
