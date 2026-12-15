@@ -136,7 +136,7 @@ evaluation numbers. Design and reasons: [ADR 0012](docs/adr/0012-aws-lambda-demo
 
 ```mermaid
 flowchart LR
-    V[Visitor's browser] -->|HTTPS| U[Lambda function URL<br/>reserved concurrency 2]
+    V[Visitor's browser] -->|HTTPS| U[Lambda function URL<br/>account limit of 10 concurrent runs]
     U --> F["FastAPI via Mangum<br/>arm64, Python 3.12<br/>index + model baked in, read-only"]
     F -->|"limits, answer cache<br/>(DynamoDB, TTL)"| D[(DynamoDB<br/>5/5 provisioned units)]
     F -->|"keys, read at cold start"| S[SSM Parameter Store<br/>SecureString]
@@ -149,8 +149,8 @@ flowchart LR
 
 How abuse is bounded: example questions are answered at build time and cost nothing; a repeated
 question is served from a 14-day cache; a visitor gets 6 new answers a day and everyone together
-100, then the page says "demo limit reached" while the examples keep working; at most 2 requests
-run at once; and a traffic alarm stops the whole function if calls pass 10 a second.
+100, then the page says "demo limit reached" while the examples keep working; at most 10 requests
+run at once (the account limit); and a traffic alarm stops the whole function if calls pass 10 a second.
 
 Build and run it locally (Docker is needed for the package, not for `make app`):
 

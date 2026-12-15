@@ -16,7 +16,7 @@ the slow part.
 | | AWS Lambda (zip) | Cloud Run | Streamlit Community Cloud | Lambda container image |
 |---|---|---|---|---|
 | Cost at demo traffic | $0 (always-free: 1M requests and 400,000 GB-seconds a month) | $0 inside the free tier, but the container image sits in Artifact Registry, which bills storage beyond 0.5 GB | $0 | $0 compute, but ECR's free 500 MB is a 12-month offer for new accounts, not always free |
-| Hard ceiling on spend | **yes**: reserved concurrency and a breaker that sets it to 0 | min/max instances only; no cap on total requests | n/a (sleeps when idle, no control) | same as zip |
+| Hard ceiling on spend | **yes**: a breaker that sets reserved concurrency to 0 (and the account's 10-execution limit) | min/max instances only; no cap on total requests | n/a (sleeps when idle, no control) | same as zip |
 | Keys | SSM Parameter Store (free, standard tier) | Secret Manager (free tier, then per version) | app secrets box | same as zip |
 | Cold start | about 1 s measured here (see below) | 2 to 5 s | wakes from sleep: 30 s or more | slower than zip |
 | Packaging limit | **250 MB unzipped**; ours is 211 MiB | none | repository size | 10 GB |
@@ -25,7 +25,7 @@ the slow part.
 Cloud Run was the original plan and would have run the code unchanged. Lambda wins on the one
 requirement that matters for a public endpoint: a bill that cannot grow. Cloud Run bills by
 request time, so an attacker's traffic is the owner's bill unless something stops it; on Lambda the
-reserved concurrency is a hard cap on parallelism and the traffic alarm trips a breaker that sets it
+the account's concurrency limit caps parallelism and the traffic alarm trips a breaker that sets it
 to 0 (calls are then rejected and not billed). Streamlit Community Cloud was rejected as the public
 surface because it cannot set the security headers, the limits or the cache this demo is about; the
 chat page runs locally too (`make app`).
@@ -76,10 +76,12 @@ tier) under `/docs-index-demo/`: the Gemini key, the Groq key and the visitor-ha
 function role may read exactly those, through a permissions boundary. Values are registered with the
 log scrubber. The app refuses to start with a table but no salt.
 
+**No reserved concurrency (a deviation from the brief).** The account's limit is 10 and Lambda refuses to reserve any of it while the limit is 10 (the unreserved pool must stay at 10 or more). Parallelism is therefore capped by the account limit, not by 2; the cost breaker and the application limits carry the rest. Setting reserved concurrency to 0 (the breaker's action) is allowed. A quota increase was not requested.
+
 **Cost breaker.** A CloudWatch alarm on invocations (3,000 in 5 minutes, ten a second sustained)
 publishes to SNS; a 128 MB function subscribed to it sets the demo's reserved concurrency to 0 and
 the owner gets an email. A flood is then stopped within minutes at a cost of a few thousand
-requests. Without it, two concurrent callers answering cheap rejections for a month could cost more
+requests. Without it, ten concurrent callers answering cheap rejections for a month could cost more
 than the free tier covers. Restoring service is one CLI command (in the breaker's docstring).
 
 **Deployment by OIDC, least privilege.** `infra/bootstrap.yaml`, applied once by the owner, creates
@@ -101,7 +103,7 @@ text, prompts, keys and addresses are not (the redaction of ADR 0011 stays on).
 - Lambda's `Max Memory Used` and timings are measured on the deployed function, not estimated;
   numbers are in the README and PROGRESS.md.
 - Function URLs have no throttling of their own and no web application firewall (AWS WAF is paid).
-  The protections are application-level counters, reserved concurrency and the breaker; the residual
+  The protections are application-level counters, the account concurrency limit and the breaker; the residual
   risk is in `docs/security.md`.
 - Two deployments exist (local sqlite-vec and Lambda numpy); `tests/test_snapshot.py` keeps their
   results equal.

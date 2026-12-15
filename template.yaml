@@ -9,7 +9,10 @@ Parameters:
     Description: Function memory; sized from measurements (docs/adr/0012-aws-lambda-demo.md).
   ReservedConcurrency:
     Type: Number
-    Default: 2
+    Default: 0
+    Description: >-
+      0 means none reserved. New accounts have an account limit of 10 concurrent executions, and
+      Lambda refuses to reserve any while that is the limit; the account limit then caps parallelism.
   AlertEmail:
     Type: String
     NoEcho: true
@@ -26,6 +29,9 @@ Globals:
   Function:
     Runtime: python3.12
     Architectures: [arm64]
+
+Conditions:
+  ReserveConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
 
 Resources:
   # --- the app ---------------------------------------------------------------------------------
@@ -80,7 +86,7 @@ Resources:
       MemorySize: !Ref MemoryMb
       Timeout: 45
       Role: !GetAtt DemoRole.Arn
-      ReservedConcurrentExecutions: !Ref ReservedConcurrency
+      ReservedConcurrentExecutions: !If [ReserveConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
       LoggingConfig: { LogGroup: !Ref DemoLogs, LogFormat: Text }
       FunctionUrlConfig:
         AuthType: NONE

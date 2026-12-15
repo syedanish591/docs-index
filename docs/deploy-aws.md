@@ -66,7 +66,7 @@ exact arguments).
 
 - Logs: `aws logs tail /aws/lambda/docs-index-demo --follow` (7-day retention).
 - If the traffic alarm trips, the function answers every call with a throttle error until you run:
-  `aws lambda put-function-concurrency --function-name docs-index-demo --reserved-concurrent-executions 2`
+  `aws lambda delete-function-concurrency --function-name docs-index-demo`
 - Change a limit without a deploy: edit the function's environment (`LIMIT_VISITOR_ANSWERS`,
   `LIMIT_GLOBAL_ANSWERS`, `LIMIT_VISITOR_REQUESTS`, `LIMIT_GLOBAL_REQUESTS`) in `template.yaml`.
 - Take it down: `aws cloudformation delete-stack --stack-name docs-index-demo`.
