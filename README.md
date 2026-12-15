@@ -6,7 +6,7 @@ change, and serves hybrid search with page-level citations over MCP.
 Status: milestone 9 (public demo on AWS Lambda). See `docs/adr/` for the design decisions and
 `PROGRESS.md` for where the project stands.
 
-**Live demo:** _the URL is added here once the first deployment is verified_ (see
+**Live demo:** https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/ (see
 [Public demo](#public-demo-on-aws-lambda)). It answers questions about the FastAPI docs and shows,
 for every answer, the exact quote behind each citation.
 
@@ -178,7 +178,17 @@ Deploying (one-time setup, then every push to `main`) is in
 | Gemini and Groq | free tiers, capped by the limits above | | $0.00 |
 | **Total** | | | **$0.00 (at most about $0.01 after the first year)** |
 
-Measured on the deployed function (ap-south-1, 2026-12-16): _filled in after the first deployment_.
+Measured on the deployed function (ap-south-1, arm64, 1536 MB, 2026-12-16):
+
+| | Result |
+|---|---|
+| Package | 211 MiB unzipped (limit 250), 112 MiB zipped |
+| Memory used | 403 to 407 MB (so 1536 MB is for speed, not need; 1024 MB also works) |
+| Cold start | 1.3 s init, then 2.5 s to load the model on the first request: 3.8 s billed, about 5 s seen from a browser |
+| Warm, prepared example or cached answer | 3 ms in Lambda, 75 to 105 ms from a browser in India |
+| Warm, new question | 1 to 7 s: retrieval 20 to 100 ms, the rest is the LLM provider |
+| Cold start at 1024 / 768 MB | 4.9 s / 6.2 s billed (more memory buys CPU for the model load only) |
+
 
 ## Licence
 

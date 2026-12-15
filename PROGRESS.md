@@ -7,18 +7,19 @@ Last updated: 2026-12-16
 
 ## Current status
 
-- **Milestone:** 9 (public demo on AWS Lambda) is built on branch `m9-lambda` and the PR is open; it is
-  **not deployed yet**. Done and tested locally: numpy vector snapshot (no sqlite-vec needed), FastAPI
+- **Milestone:** 9 (public demo on AWS Lambda) is **deployed** (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/, stacks
+  `docs-index-demo-bootstrap` and `docs-index-demo`, both created by hand with the owner's IAM user) and the PR is open. Done and tested locally: numpy vector snapshot (no sqlite-vec needed), FastAPI
   app and chat page, DynamoDB limits and cache, prepared examples, 211 MiB arm64 zip (limit 250, 30 MiB margin enforced),
   SAM template, bootstrap stack (OIDC role, bucket, budget), deploy and smoke workflows, ADR 0012,
   security section, README. Run in the Lambda emulator: cold start 0.7 s, warm 3 to 7 ms for examples
   and cache hits, 1.5 to 2.7 s for live questions.
-- **Next concrete step:** the owner approves the AWS commands listed in the PR conversation and follows
-  `docs/deploy-aws.md` (SSO login, bootstrap stack, SSM parameters, GitHub variables); then deploy,
-  measure memory and latency on the real function, fill the numbers into README and ADR 0012, merge.
+- **Next concrete step:** the owner confirms the SNS email subscription (sent 2026-12-15 20:19 UTC by the
+  `docs-index-demo` stack), sets the GitHub variables and secret in `docs/deploy-aws.md` step 3, merges the PR; then
+  the first OIDC deploy from `main` must be watched (its IAM policy is untested). After it works:
+  **deactivate the access keys of IAM user `project-admin`** (reminder promised to the owner).
 - **Owner decisions needed:** (1) DynamoDB is provisioned 5/5, not on-demand (on-demand has no free
   tier; ADR 0012). (2) Streamlit removed: the FastAPI chat page is the UI (`make app`). (3) CLAUDE.md's Deployment line was changed from Cloud Run to Lambda.
-- **Blockers:** AWS resource creation waits for the owner's approval.
+- **Blockers:** none. Account concurrency limit is 10, so no reserved concurrency (ADR 0012); no quota request made.
 
 ## Milestones
 
@@ -123,7 +124,8 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 ### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
 - Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
 - Found by tests: a slots dataclass default read as a descriptor (`Limits.visitor_answers`); fixed. Prepared examples (6) were generated with the real LLM chain; CI rebuilds the index and gets the same fingerprint.
-- Left: owner approval, bootstrap, SSM keys, first deploy, real measurements, merge.
+- Package cut to 211 MiB (Pillow stub etc.), Streamlit removed (`make app` = chat page). Deployed 2026-12-15 20:19 UTC; smoke test passes; live 429 after 6 new answers confirmed. Measured 405 MB memory, cold 3.8 s billed, warm 3 ms. Kept 1536 MB.
+- Left: owner steps above, merge.
 
 ### 2026-12-14: milestone 8, security and observability (m8-security)
 - Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).

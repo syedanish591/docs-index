@@ -56,6 +56,9 @@ In the repository settings (Settings, Secrets and variables, Actions):
 | Secret | `ALERT_EMAIL` | the address that gets the traffic alarm |
 | Variable | `DEMO_URL` | the function URL, after the first deploy |
 
+With the GitHub CLI: `gh variable set AWS_DEPLOY_ROLE_ARN --body <arn>` (same for the others) and
+`gh secret set ALERT_EMAIL` (it prompts for the value).
+
 ## 4. Deploy
 
 Merging to `main` runs `.github/workflows/deploy.yml`: build, deploy, smoke test. The first deploy
