@@ -3,18 +3,23 @@
 Read this first at the start of every session. Rules for keeping it current are in CLAUDE.md
 ("Progress tracking"). Dates are the local dates in `git log`.
 
-Last updated: 2026-12-14
+Last updated: 2026-12-16
 
 ## Current status
 
-- **Milestone:** 8 (security and observability) is implemented on branch `m8-security`; PR "Milestone 8:
-  security and observability" is open and not merged (the owner merges). M7 follow-ups were PR
-  [#12](https://github.com/syedanish591/docs-index/pull/12).
-- **Next concrete step:** owner reviews and merges the M8 PR, then branch `m9-ui-deploy` from `main` and start
-  milestone 9 (Streamlit UI, Docker image, Cloud Run). Add container hardening and Secret Manager to docs/security.md then.
-- **Owner decisions needed:** none. FYI: gitleaks was not run by me locally, so
-  CI's first run is its first scan (PRs scan their own commits; a weekly job scans all history; 4 reviewed false positives are in `.gitleaksignore`); Gemini's free quota was spent on 2026-12-14, so the live injection test has no Gemini result yet.
-- **Blockers:** none.
+- **Milestone:** 9 (public demo on AWS Lambda) is built on branch `m9-lambda` and the PR is open; it is
+  **not deployed yet**. Done and tested locally: numpy vector snapshot (no sqlite-vec needed), FastAPI
+  app and chat page, DynamoDB limits and cache, prepared examples, 244 MiB arm64 zip (limit 250),
+  SAM template, bootstrap stack (OIDC role, bucket, budget), deploy and smoke workflows, ADR 0012,
+  security section, README. Run in the Lambda emulator: cold start 0.7 s, warm 3 to 7 ms for examples
+  and cache hits, 1.5 to 2.7 s for live questions.
+- **Next concrete step:** the owner approves the AWS commands listed in the PR conversation and follows
+  `docs/deploy-aws.md` (SSO login, bootstrap stack, SSM parameters, GitHub variables); then deploy,
+  measure memory and latency on the real function, fill the numbers into README and ADR 0012, merge.
+- **Owner decisions needed:** (1) DynamoDB is provisioned 5/5, not on-demand (on-demand has no free
+  tier; ADR 0012). (2) The Streamlit app does not exist yet (`make app` is still a stub); it is not
+  part of this PR. (3) CLAUDE.md's Deployment line was changed from Cloud Run to Lambda.
+- **Blockers:** AWS resource creation waits for the owner's approval.
 
 ## Milestones
 
@@ -28,8 +33,8 @@ Last updated: 2026-12-14
 | 5 | MCP server | done | [#8](https://github.com/syedanish591/docs-index/pull/8) | 2026-12-13 |
 | 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
-| 8 | Security + logging | in review | PR open | 2026-12-14 |
-| 9 | UI + deploy | not started | | |
+| 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
+| 9 | Public demo on AWS Lambda (Streamlit UI not started) | in review, not deployed | PR open | 2026-12-16 |
 | 10 | Polish | not started | | |
 
 ## Latest evaluation
@@ -89,11 +94,12 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Multi-part questions: rule-based split, changelog-only stream for "which version" parts, round-robin merge behind the whole question's best 4; weighted RRF is a setting, off: addendum to [ADR 0009](docs/adr/0009-hybrid-retrieval.md)
 - Answers: one call, evidence quotes first, `status` full/partial/none, quotes verified verbatim in code, escalation to stronger models on a confident none (never fired on dev): [ADR 0010](docs/adr/0010-evidence-first-answering.md)
 - Security and logging: structure over detection for prompt injection, limits in the parsers, rate limit before token check, name-based log redaction, SHA-pinned actions, gitleaks + pip-audit: [ADR 0011](docs/adr/0011-security-and-observability.md), [docs/security.md](docs/security.md)
+- Public demo: AWS Lambda arm64 zip (not Cloud Run), numpy vector snapshot because Lambda's SQLite cannot load extensions, DynamoDB provisioned 5/5 for limits and cache, SSM keys, OIDC deploy role for main only with a permissions boundary, traffic alarm plus breaker: [ADR 0012](docs/adr/0012-aws-lambda-demo.md)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
 
-- `make app` and `make docker` are stubs that exit 1. The quota-exhausted path (long Retry-After) is unit-tested only.
+- `make app` (Streamlit) and `make docker` are stubs that exit 1; the Lambda demo has `make demo-*`. The quota-exhausted path (long Retry-After) is unit-tested only.
 - Chunk-size ablation done in M3 (ADR 0005); differences between chunk settings are at most one
   question. Embedding the heading path with the text was not ablated.
 - vec0 dimension is fixed at 384 in migration 3; another model size needs a migration.
@@ -115,6 +121,11 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 
 ## Session log (newest first)
 
+### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
+- Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
+- Found by tests: a slots dataclass default read as a descriptor (`Limits.visitor_answers`); fixed. Prepared examples (6) were generated with the real LLM chain; CI rebuilds the index and gets the same fingerprint.
+- Left: owner approval, bootstrap, SSM keys, first deploy, real measurements, merge.
+
 ### 2026-12-14: milestone 8, security and observability (m8-security)
 - Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
 - CI: `security.yml` (gitleaks over each push's or PR's commits, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
@@ -135,19 +146,4 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Ablation chose hybrid + cap 3 + Porter tokenizer; reranker off (slower, not better). A first ablation run crashed on tokenizer quoting after 35 minutes; fixed and added result memoization.
 - Ran the answer eval twice, then held-out once. Left: PR review and merge, then M8.
 
-### 2026-12-13: eval change (branch eval-bg-question)
-- Added dev question q52 ("How do I run code after returning a response?", background-tasks) after a manual Claude Desktop test ranked the page 4th or lower; removed easy lookup q04 to keep 51 questions and the other counts. q52 misses the top 5 (hit@5 0.909, 30/33) and the answer has no key fact (coverage 0.758): a case for hybrid search in M7. Details in the eval changelog.
-
-### 2026-12-13: milestone 4, answers with citations (m4-answers)
-- Squash-merged PR #6; local main had diverged only by a commit already inside the squash, reset to origin.
-- Fixed eval: held-out to `results-heldout.md`, location-level metric (24/32 vs 30/32 file-level).
-- Added settings, `llm.py` (one httpx client, retries, throttle, fallback, cache), `answer.py`, `docs-index ask`, `eval/answers.py`, `eval/facts.py`, `eval/tune_threshold.py`, nightly workflow, ADR 0006.
-- Real runs found: Gemini 2.5 flash retired for new users, Groq TPM limit, error bodies leaking an org id (now scrubbed), empty key counted as set, duplicate source lines (merged).
-- Left: PR review and merge, then M5.
-
-### 2026-12-13: milestone 3, semantic search (m3-search)
-- Added Embedder + fastembed, embedding cache, migration 3 (vec0), `search()`, `docs-index search`, CI model cache, fake-embedder tests plus one slow real-model test.
-- Compared 3 models then 3 chunk settings on dev only; chose bge-small-en-v1.5 at 300 tokens (hit@5 0.844 to 0.938, MRR 0.773 to 0.876). Held-out scored once: hit@5 8/8.
-- Left: PR review and merge, then M4.
-
-Older entries (milestones 0 to 2) are in [docs/progress-archive.md](docs/progress-archive.md).
+Older entries (milestones 0 to 4) are in [docs/progress-archive.md](docs/progress-archive.md).

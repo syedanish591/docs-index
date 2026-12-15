@@ -26,7 +26,8 @@ Full rationale lives in two docs (the owner can share them):
 - No LangChain or LlamaIndex. Keep the core small and readable.
 - Demo corpus: documentation of one or two open-source projects with a redistributable docs licence,
   pinned to a version, plus a few pages converted to PDF and DOCX. Sources and licences in corpus/SOURCES.md.
-- Deployment: one Docker image on Google Cloud Run. CI builds the index and bakes it into the image,
+- Deployment: AWS Lambda (arm64 zip, function URL, SAM), changed from Cloud Run by the owner on
+  2026-12-16, see docs/adr/0012-aws-lambda-demo.md. CI builds the index and bakes it into the package,
   opened read-only. Live folder sync is shown locally and in a video, off in the hosted demo.
 
 ## Commands
