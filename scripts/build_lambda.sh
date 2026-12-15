@@ -17,7 +17,10 @@ rm -rf "$PKG" build/lambda.zip
 mkdir -p "$PKG"
 
 uv export --locked --no-emit-project --no-hashes --only-group lambda -o build/requirements-lambda.txt >/dev/null
-docker run --rm --platform linux/arm64 --entrypoint /bin/bash \
+# Run as the calling user so the files it writes are ours to trim (CI runners are Linux: root-owned
+# files from the container could not be deleted afterwards).
+RUN_AS=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache)
+docker run --rm --platform linux/arm64 "${RUN_AS[@]}" --entrypoint /bin/bash \
   -v "$PWD/build:/work" "$IMAGE" -c \
   "pip install -q --disable-pip-version-check --no-deps --only-binary=:all: --target /work/package -r /work/requirements-lambda.txt"
 
@@ -33,7 +36,8 @@ rm -rf "$PKG/hf_xet" "$PKG"/hf_xet-*.dist-info "$PKG/bin" \
 find "$PKG" -name '*.pyi' -delete
 
 # Compile once here: /var/task is read-only, so Python could not cache bytecode at run time.
-docker run --rm --platform linux/arm64 --entrypoint /bin/bash -v "$PWD/build:/work" "$IMAGE" -c \
+docker run --rm --platform linux/arm64 "${RUN_AS[@]}" --entrypoint /bin/bash \
+  -v "$PWD/build:/work" "$IMAGE" -c \
   "python -m compileall -q -j 0 /work/package >/dev/null"
 
 (cd "$PKG" && zip -q -r -X -9 ../lambda.zip .)

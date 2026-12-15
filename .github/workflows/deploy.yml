@@ -73,6 +73,7 @@ jobs:
       - name: Assets (fails if the prepared example answers are for a different index)
         run: uv run python scripts/build_demo_assets.py --out build/assets
       - name: Package (fails over Lambda's 250 MiB limit)
+        shell: bash # with pipefail, so a failing build is not hidden by tee
         run: scripts/build_lambda.sh | tee package.log
       - name: Summary
         run: |
