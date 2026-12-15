@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import types
 from collections.abc import Iterator
@@ -71,6 +72,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, s
     monkeypatch.setenv("LLM_PROVIDERS", '["gemini","groq"]')
     yield {}
     set_query_logging(True)
+    for name in ("GEMINI_API_KEY", "GROQ_API_KEY"):  # runtime_from_environment sets these itself
+        os.environ.pop(name, None)
 
 
 def test_function_url_event_is_served_and_the_page_has_its_headers(env: dict[str, str]) -> None:
@@ -111,10 +114,7 @@ def test_keys_come_from_ssm_and_are_registered_as_secrets(
     assert sorted(ssm.asked[0]["Names"]) == ["/demo/gemini", "/demo/salt"]
     assert runtime.llm is not None  # the Gemini key was found and a provider built
     assert runtime.quota.visitor("1.1.1.1")  # the salt was accepted
-    import os
-
     assert os.environ["GEMINI_API_KEY"] == "value-of-/demo/gemini-xxxxxxxx"
-    monkeypatch.delenv("GEMINI_API_KEY")
 
 
 def test_questions_are_not_logged_in_the_demo(env: dict[str, str]) -> None:
