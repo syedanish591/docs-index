@@ -1,4 +1,4 @@
-.PHONY: demo-assets demo-local demo-package demo-smoke audit sync-loop install index serve app test eval tune-threshold docker lint typecheck fmt check
+.PHONY: demo-assets demo-local demo-package demo-smoke audit sync-loop install index serve app test eval tune-threshold lint typecheck fmt check
 
 install:
 	uv sync
@@ -9,8 +9,7 @@ index:
 serve:
 	uv run docs-index serve --db .docs-index/index.db
 
-app:
-	@echo "not implemented until milestone 9" >&2; exit 1
+app: demo-local
 
 test:
 	uv run pytest
@@ -25,9 +24,6 @@ sync-loop:
 
 tune-threshold: index
 	uv run python -m eval.tune_threshold
-
-docker:
-	@echo "not implemented until milestone 9" >&2; exit 1
 
 lint:
 	uv run ruff check .

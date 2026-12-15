@@ -152,10 +152,10 @@ question is served from a 14-day cache; a visitor gets 6 new answers a day and e
 100, then the page says "demo limit reached" while the examples keep working; at most 2 requests
 run at once; and a traffic alarm stops the whole function if calls pass 10 a second.
 
-Build and run it locally (Docker needed for the package, not for `demo-local`):
+Build and run it locally (Docker is needed for the package, not for `make app`):
 
 ```
-make demo-local      # the same app on http://localhost:8080 (limits in memory, keys from .env)
+make app             # the same chat page on http://localhost:8080 (limits in memory, keys from .env)
 make demo-package    # build/lambda.zip for arm64, fails if it passes Lambda's 250 MiB limit
 make demo-smoke URL=https://<id>.lambda-url.ap-south-1.on.aws
 ```

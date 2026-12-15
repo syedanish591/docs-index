@@ -19,7 +19,7 @@ the slow part.
 | Hard ceiling on spend | **yes**: reserved concurrency and a breaker that sets it to 0 | min/max instances only; no cap on total requests | n/a (sleeps when idle, no control) | same as zip |
 | Keys | SSM Parameter Store (free, standard tier) | Secret Manager (free tier, then per version) | app secrets box | same as zip |
 | Cold start | about 1 s measured here (see below) | 2 to 5 s | wakes from sleep: 30 s or more | slower than zip |
-| Packaging limit | **250 MB unzipped**; ours is 244 MiB | none | repository size | 10 GB |
+| Packaging limit | **250 MB unzipped**; ours is 211 MiB | none | repository size | 10 GB |
 | Fit with this project | needs the vector search to work without a SQLite extension (below) | easiest: the code runs unchanged | forces Streamlit as the only UI, public code and secrets in its dashboard, no control of limits or headers | no benefit over zip for us |
 
 Cloud Run was the original plan and would have run the code unchanged. Lambda wins on the one
@@ -28,7 +28,7 @@ request time, so an attacker's traffic is the owner's bill unless something stop
 reserved concurrency is a hard cap on parallelism and the traffic alarm trips a breaker that sets it
 to 0 (calls are then rejected and not billed). Streamlit Community Cloud was rejected as the public
 surface because it cannot set the security headers, the limits or the cache this demo is about; the
-Streamlit page stays a local tool.
+chat page runs locally too (`make app`).
 
 A container image on Lambda was rejected because ECR's free tier is temporary and the zip fits.
 
@@ -39,8 +39,11 @@ installed by pip inside `public.ecr.aws/lambda/python:3.12-arm64` from the exact
 `uv.lock` (`uv export --only-group lambda`, a runtime-only dependency group: no PDF/DOCX parsers,
 watcher or MCP SDK). Test folders, the `hf_xet` downloader and unused onnxruntime tools are removed,
 and bytecode is compiled at build time because `/var/task` is read-only. The build fails if the
-unzipped size passes 262,144,000 bytes. Measured: 244 MiB unzipped (5 MiB of headroom), 122 MiB
-zipped; of that the model is 63 MiB, onnxruntime 54 MiB, numpy and its BLAS 44 MiB. The zip goes
+unzipped size passes 262,144,000 bytes minus a 30 MiB margin. Measured: 211 MiB unzipped (38 MiB of
+headroom), 112 MiB zipped; of that the model is 63 MiB, onnxruntime 54 MiB, numpy and its BLAS 43
+MiB. Getting there from 244 MiB: Pillow (22 MiB, imported by fastembed for image models only) is
+replaced by a stub in `scripts/lambda_stubs/`, and protobuf, numpy's unused submodules and PyYAML's C
+extension are left out; a real embedding and the handler were checked in the Lambda image. The zip goes
 through S3 (a direct upload is limited to 50 MB), in a bucket that expires objects after 14 days.
 
 **Vector search without sqlite-vec.** Lambda's Python is built without SQLite extension loading
@@ -92,9 +95,9 @@ text, prompts, keys and addresses are not (the redaction of ADR 0011 stays on).
 
 ## Consequences
 
-- The 250 MiB limit has 5 MiB of headroom; a new dependency or a larger corpus needs a trade: drop
-  pillow (22 MiB, imported by fastembed only for image models) with a stub, or move the model to a
-  layer-free `/tmp` download at cold start.
+- The build insists on 30 MiB of headroom under the 250 MiB limit; past that, a new dependency or a
+  larger corpus needs a trade (e.g. downloading the model into `/tmp` at cold start, or a container
+  image in ECR).
 - Lambda's `Max Memory Used` and timings are measured on the deployed function, not estimated;
   numbers are in the README and PROGRESS.md.
 - Function URLs have no throttling of their own and no web application firewall (AWS WAF is paid).
@@ -102,4 +105,4 @@ text, prompts, keys and addresses are not (the redaction of ADR 0011 stays on).
   risk is in `docs/security.md`.
 - Two deployments exist (local sqlite-vec and Lambda numpy); `tests/test_snapshot.py` keeps their
   results equal.
-- Streamlit is not part of this milestone.
+- Streamlit was dropped: the FastAPI chat page is the one UI, locally and on Lambda.
