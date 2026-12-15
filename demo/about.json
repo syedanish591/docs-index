@@ -1,0 +1,11 @@
+{
+  "caption": "Measured on 41 development questions, FastAPI docs 0.168.0 (eval/results.md)",
+  "rows": [
+    ["Right file in the top 5 results", "94% (31 of 33 answerable)"],
+    ["Right section in the top 5 results", "88%"],
+    ["Answers wrongly refused (false refusal)", "6% (2 of 33)"],
+    ["Questions outside the docs correctly refused", "88% (7 of 8)"],
+    ["Citations that point at something the model was not shown", "0"],
+    ["Quotes that are not verbatim in the source (after checking)", "0"]
+  ]
+}

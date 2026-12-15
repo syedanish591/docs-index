@@ -1,0 +1,126 @@
+{
+  "fingerprint": "e49cac115fb6dde0",
+  "answers": [
+    {
+      "question": "My React app on another domain can't call my API - how do I allow it?",
+      "status": "full",
+      "found": true,
+      "answer": "You need to explicitly enable particular origins, methods, or headers in a Cross-Domain context by using `CORSMiddleware` and configuring arguments such as `allow_origins` (e.g., a list of allowed origins or `['*']` to allow any origin).",
+      "missing": "",
+      "reason": null,
+      "citations": [
+        {
+          "chunk_id": "bbbe55a891784dfb1284",
+          "file": "fastapi/tutorial/cors.md",
+          "location": "CORS (Cross-Origin Resource Sharing) > Use `CORSMiddleware`",
+          "quotes": [
+            "so you'll need to explicitly enable particular origins, methods, or headers, in order for browsers to be permitted to use them in a Cross-Domain context. The following arguments are supported: * `allow_origins` - A list of origins that should be permitted to make cross-origin requests. E.g. `['https://example.org', 'https://www.example.org']`. You can use `['*']` to allow any origin."
+          ]
+        }
+      ],
+      "answered_by": "gemini"
+    },
+    {
+      "question": "How do I run code after returning a response?",
+      "status": "full",
+      "found": true,
+      "answer": "You can define background tasks to be run after returning a response.",
+      "missing": "",
+      "reason": null,
+      "citations": [
+        {
+          "chunk_id": "467623bb57f88cf6b72c",
+          "file": "fastapi/tutorial/background-tasks.md",
+          "location": "Background Tasks",
+          "quotes": [
+            "You can define background tasks to be run *after* returning a response."
+          ]
+        }
+      ],
+      "answered_by": "gemini"
+    },
+    {
+      "question": "Should I use the --reload option when running a server in production?",
+      "status": "full",
+      "found": true,
+      "answer": "No, you shouldn't use it in production because it consumes much more resources and is more unstable.",
+      "missing": "",
+      "reason": null,
+      "citations": [
+        {
+          "chunk_id": "e7e64d02941898290a8f",
+          "file": "binary/run-a-server-manually.pdf",
+          "location": "page 2",
+          "quotes": [
+            "The --reload option consumes much more resources, is more unstable, etc. It helps a lot during development, but you shouldn't use it in production."
+          ]
+        }
+      ],
+      "answered_by": "gemini"
+    },
+    {
+      "question": "How fast is FastAPI compared to NodeJS and Go?",
+      "status": "full",
+      "found": true,
+      "answer": "FastAPI offers very high performance that is on par with NodeJS and Go (and higher than most of the tested NodeJS frameworks).",
+      "missing": "",
+      "reason": null,
+      "citations": [
+        {
+          "chunk_id": "f4c24accddd80587d791",
+          "file": "fastapi/index.md",
+          "location": "FastAPI",
+          "quotes": [
+            "* **Fast**: Very high performance, on par with **NodeJS** and **Go** (thanks to Starlette and Pydantic). [One of the fastest Python frameworks available](#performance)."
+          ]
+        },
+        {
+          "chunk_id": "40621c09b96c5e93a4f1",
+          "file": "binary/features.docx",
+          "location": "Features > Starlette features > \u00b675",
+          "quotes": [
+            "Seriously impressive performance. It is one of the fastest Python frameworks available, on par with NodeJS and Go."
+          ]
+        },
+        {
+          "chunk_id": "e9c4876c4a7f71916d31",
+          "file": "fastapi/async.md",
+          "location": "Concurrency and async / await > Asynchronous Code > Burger Conclusion",
+          "quotes": [
+            "And as you can have parallelism and asynchronicity at the same time, you get higher performance than most of the tested NodeJS frameworks and on par with Go, which is a compiled language closer to C [(all thanks to Starlette)](https://www.techempower.com/benchmarks/#section=data-r17&hw=ph&test=query&l=zijmkf-1)."
+          ]
+        }
+      ],
+      "answered_by": "gemini"
+    },
+    {
+      "question": "Since which version can I cap how many text fields a submitted form may have, and what is the cap by default?",
+      "status": "partial",
+      "found": true,
+      "answer": "The default cap for text fields (`max_fields`) is 1,000.\n\nNot covered by the documents: The sources do not state the version since which you can cap the number of text fields.",
+      "missing": "The sources do not state the version since which you can cap the number of text fields.",
+      "reason": null,
+      "citations": [
+        {
+          "chunk_id": "92df48bb1f03bfcbfbad",
+          "file": "fastapi/advanced/request-body-limits.md",
+          "location": "Request Body Limits > Set limits for form fields and files",
+          "quotes": [
+            "* `max_fields` sets the maximum number of text fields. The default is 1,000."
+          ]
+        }
+      ],
+      "answered_by": "gemini"
+    },
+    {
+      "question": "How do I define gRPC services alongside my FastAPI routes?",
+      "status": "none",
+      "found": false,
+      "answer": "Not found in the documents.",
+      "missing": "",
+      "reason": "model_not_found",
+      "citations": [],
+      "answered_by": "gemini"
+    }
+  ]
+}
