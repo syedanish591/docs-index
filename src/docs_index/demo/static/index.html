@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>docs-index demo: ask the FastAPI docs, get verified citations</title>
+  <meta name="description" content="A RAG demo that answers questions about the FastAPI documentation and shows the exact quote behind every citation.">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <a class="skip" href="#question">Skip to the question box</a>
+  <header>
+    <h1>docs-index</h1>
+    <p class="lead">Ask a question about the <abbr title="FastAPI documentation, version 0.168.0">FastAPI docs</abbr>.
+      Every answer comes with the exact sentences it rests on, checked word for word against the
+      source, or it says <em>Not found in the documents</em>.</p>
+    <nav aria-label="Page">
+      <button type="button" id="about-toggle" aria-expanded="false" aria-controls="about">About and evaluation</button>
+      <a id="repo" href="https://github.com/syedanish591/docs-index" rel="noopener">Source code</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="about" hidden aria-labelledby="about-title">
+      <h2 id="about-title">About this demo</h2>
+      <p>Hybrid search (keyword and meaning) finds passages, a language model writes a short answer
+        from them, and the code then checks each quoted sentence against the original text. A
+        quote that is not found there is dropped; an answer left with no verified quote is
+        replaced by "Not found in the documents." The model never decides what a citation points at.</p>
+      <div id="about-numbers" aria-live="polite"></div>
+      <p class="small" id="about-index"></p>
+      <h3>Fair use limits</h3>
+      <p class="small" id="about-limits"></p>
+      <p class="small">Your question is sent to a language model provider (Google Gemini, or Groq as
+        a fallback) to write the answer. Do not type anything private. The server does not store
+        your address or the text of your question in its logs; answers to repeated questions are
+        cached for two weeks.</p>
+    </section>
+
+    <section aria-labelledby="examples-title">
+      <h2 id="examples-title">Try an example</h2>
+      <ul id="examples" class="chips"></ul>
+    </section>
+
+    <form id="ask-form" autocomplete="off">
+      <label for="question">Your question</label>
+      <div class="row">
+        <textarea id="question" name="question" rows="2" maxlength="300" required
+          placeholder="For example: how do I run code after returning a response?"></textarea>
+        <button type="submit" id="ask">Ask</button>
+      </div>
+      <p class="small"><span id="count">0</span> / 300 characters</p>
+    </form>
+
+    <section id="result" aria-live="polite" aria-busy="false"></section>
+
+    <section id="source" hidden aria-labelledby="source-title">
+      <div class="source-head">
+        <h2 id="source-title">Source</h2>
+        <button type="button" id="source-close">Close</button>
+      </div>
+      <p id="source-where" class="small"></p>
+      <pre id="source-text" tabindex="0"></pre>
+    </section>
+  </main>
+
+  <noscript><p class="notice">This page needs JavaScript to ask questions.</p></noscript>
+  <script src="/app.js" defer></script>
+</body>
+</html>

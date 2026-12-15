@@ -1,4 +1,4 @@
-.PHONY: audit sync-loop install index serve app test eval tune-threshold docker lint typecheck fmt check
+.PHONY: demo-assets demo-local demo-package demo-smoke audit sync-loop install index serve app test eval tune-threshold lint typecheck fmt check
 
 install:
 	uv sync
@@ -9,8 +9,7 @@ index:
 serve:
 	uv run docs-index serve --db .docs-index/index.db
 
-app:
-	@echo "not implemented until milestone 9" >&2; exit 1
+app: demo-local
 
 test:
 	uv run pytest
@@ -25,9 +24,6 @@ sync-loop:
 
 tune-threshold: index
 	uv run python -m eval.tune_threshold
-
-docker:
-	@echo "not implemented until milestone 9" >&2; exit 1
 
 lint:
 	uv run ruff check .
@@ -45,3 +41,17 @@ audit:
 	uvx pip-audit==2.10.1 -r .docs-index/requirements-audit.txt --no-deps --disable-pip --strict
 
 check: lint typecheck test
+
+# --- public demo (AWS Lambda, ADR 0012) ---
+demo-assets: index
+	uv run python scripts/build_demo_assets.py --out build/assets
+
+demo-local: demo-assets
+	uv run uvicorn --factory docs_index.demo.local:app --port 8080
+
+demo-package: demo-assets
+	scripts/build_lambda.sh
+
+demo-smoke:
+	@test -n "$(URL)" || { echo "usage: make demo-smoke URL=https://<id>.lambda-url.<region>.on.aws" >&2; exit 2; }
+	python3 scripts/smoke_test.py $(URL)

@@ -3,8 +3,12 @@
 A local-first RAG system: it indexes a folder of documents, keeps the index in sync as files
 change, and serves hybrid search with page-level citations over MCP.
 
-Status: milestone 7 (hybrid search). See `docs/adr/` for the design decisions and
+Status: milestone 9 (public demo on AWS Lambda). See `docs/adr/` for the design decisions and
 `PROGRESS.md` for where the project stands.
+
+**Live demo:** https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/ (see
+[Public demo](#public-demo-on-aws-lambda)). It answers questions about the FastAPI docs and shows,
+for every answer, the exact quote behind each citation.
 
 ## Development
 
@@ -120,6 +124,71 @@ keyword baseline, answer quality and refusal, are in `eval/results.md`; held-out
 appended to `eval/results-heldout.md` and never overwritten. `eval/answers.py` calls real LLMs
 (cached by prompt, throttled for free tiers), so CI runs it only in the nightly/manual
 `Answer evaluation` workflow, not on pull requests.
+
+## Public demo on AWS Lambda
+
+A one-page chat UI (plain HTML, CSS and JavaScript; keyboard and screen-reader friendly; works on a
+phone) in front of the same retrieval and answer code. Each answer shows a status badge (full,
+partial or not found), the answer, and its citations: file and section, the verified quote, and a
+source preview with the quote highlighted. There are example questions and an About panel with the
+evaluation numbers. Design and reasons: [ADR 0012](docs/adr/0012-aws-lambda-demo.md); threat model:
+[docs/security.md](docs/security.md#public-demo-aws-lambda-milestone-9).
+
+```mermaid
+flowchart LR
+    V[Visitor's browser] -->|HTTPS| U[Lambda function URL<br/>account limit of 10 concurrent runs]
+    U --> F["FastAPI via Mangum<br/>arm64, Python 3.12<br/>index + model baked in, read-only"]
+    F -->|"limits, answer cache<br/>(DynamoDB, TTL)"| D[(DynamoDB<br/>5/5 provisioned units)]
+    F -->|"keys, read at cold start"| S[SSM Parameter Store<br/>SecureString]
+    F -->|"only on a new question<br/>within the limits"| L[Gemini, then Groq]
+    A[CloudWatch alarm<br/>3,000 calls / 5 min] --> N[SNS: email] --> B[breaker function<br/>sets concurrency to 0]
+    B -.-> U
+    G[GitHub Actions<br/>OIDC, main only] -->|sam deploy| U
+    G -->|daily smoke test| U
+```
+
+How abuse is bounded: example questions are answered at build time and cost nothing; a repeated
+question is served from a 14-day cache; a visitor gets 6 new answers a day and everyone together
+100, then the page says "demo limit reached" while the examples keep working; at most 10 requests
+run at once (the account limit); and a traffic alarm stops the whole function if calls pass 10 a second.
+
+Build and run it locally (Docker is needed for the package, not for `make app`):
+
+```
+make app             # the same chat page on http://localhost:8080 (limits in memory, keys from .env)
+make demo-package    # build/lambda.zip for arm64, fails if it passes Lambda's 250 MiB limit
+make demo-smoke URL=https://<id>.lambda-url.ap-south-1.on.aws
+```
+
+Deploying (one-time setup, then every push to `main`) is in
+[docs/deploy-aws.md](docs/deploy-aws.md).
+
+### Expected monthly cost
+
+| Item | Free allowance | Expected use | Cost |
+|---|---|---|---|
+| Lambda requests and compute | 1M requests, 400,000 GB-s, always free | a few thousand requests | $0.00 |
+| Function URL | no charge | | $0.00 |
+| DynamoDB (5 read + 5 write units, TTL) | 25 + 25 units and 25 GB, always free | tiny items | $0.00 |
+| CloudWatch Logs (7-day retention) | 5 GB ingest and storage | a few MB | $0.00 |
+| CloudWatch alarm | 10 alarms | 1 | $0.00 |
+| SNS email, SSM standard parameters, AWS Budgets (2), AWS-managed KMS key | free | | $0.00 |
+| S3 for the package (about 130 MB, expires after 14 days) | 5 GB for 12 months on new accounts | | $0.00 for a year, then about $0.01 |
+| GitHub Actions (public repository, arm64 runners) | free | | $0.00 |
+| Gemini and Groq | free tiers, capped by the limits above | | $0.00 |
+| **Total** | | | **$0.00 (at most about $0.01 after the first year)** |
+
+Measured on the deployed function (ap-south-1, arm64, 1536 MB, 2026-12-16):
+
+| | Result |
+|---|---|
+| Package | 211 MiB unzipped (limit 250), 112 MiB zipped |
+| Memory used | 403 to 407 MB (so 1536 MB is for speed, not need; 1024 MB also works) |
+| Cold start | 1.3 s init, then 2.5 s to load the model on the first request: 3.8 s billed, about 5 s seen from a browser |
+| Warm, prepared example or cached answer | 3 ms in Lambda, 75 to 105 ms from a browser in India |
+| Warm, new question | 1 to 7 s: retrieval 20 to 100 ms, the rest is the LLM provider |
+| Cold start at 1024 / 768 MB | 4.9 s / 6.2 s billed (more memory buys CPU for the model load only) |
+
 
 ## Licence
 

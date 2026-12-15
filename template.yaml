@@ -1,0 +1,172 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: docs-index public demo (ADR 0012). Lambda function URL + DynamoDB quota table.
+
+Parameters:
+  MemoryMb:
+    Type: Number
+    Default: 1536
+    Description: Function memory; sized from measurements (docs/adr/0012-aws-lambda-demo.md).
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    Description: >-
+      0 means none reserved. New accounts have an account limit of 10 concurrent executions, and
+      Lambda refuses to reserve any while that is the limit; the account limit then caps parallelism.
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Description: Where the traffic alarm and the breaker notice are sent.
+  TripInvocationsPer5Min:
+    Type: Number
+    Default: 3000
+    Description: More invocations than this in 5 minutes (10 a second) stops the demo.
+  BoundaryPolicyArn:
+    Type: String
+    Description: Permissions boundary for every role this stack creates (from infra/bootstrap.yaml).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+
+Conditions:
+  ReserveConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
+Resources:
+  # --- the app ---------------------------------------------------------------------------------
+  DemoLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/docs-index-demo
+      RetentionInDays: 7
+
+  DemoTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: docs-index-demo
+      # Provisioned at 5/5 units, inside the always-free 25/25: throughput cannot exceed the free
+      # allowance, so the bill cannot grow. On-demand has no free tier (ADR 0012).
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }]
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  DemoRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: docs-index-demo-function
+      PermissionsBoundary: !Ref BoundaryPolicyArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: demo
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${DemoLogs.Arn}:*"
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !GetAtt DemoTable.Arn
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/docs-index-demo/*"
+
+  DemoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: docs-index-demo
+      CodeUri: build/lambda.zip
+      Handler: docs_index.demo.handler.handler
+      MemorySize: !Ref MemoryMb
+      Timeout: 45
+      Role: !GetAtt DemoRole.Arn
+      ReservedConcurrentExecutions: !If [ReserveConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      LoggingConfig: { LogGroup: !Ref DemoLogs, LogFormat: Text }
+      FunctionUrlConfig:
+        AuthType: NONE
+      Environment:
+        Variables:
+          ASSETS_DIR: /var/task/assets
+          TABLE_NAME: !Ref DemoTable
+          SSM_GEMINI_API_KEY: /docs-index-demo/gemini-api-key
+          SSM_GROQ_API_KEY: /docs-index-demo/groq-api-key
+          SSM_VISITOR_SALT: /docs-index-demo/visitor-salt
+          LLM_PROVIDERS: '["gemini","groq"]'
+          GEMINI_MIN_INTERVAL_SECONDS: "0"
+          GROQ_MIN_INTERVAL_SECONDS: "0"
+          LLM_TIMEOUT_SECONDS: "20"
+          LLM_MAX_ATTEMPTS: "2"
+          LOG_LEVEL: INFO
+          OMP_NUM_THREADS: "2"
+
+  # --- cost circuit breaker --------------------------------------------------------------------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: docs-index-demo-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+
+  TrafficAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: docs-index-demo-traffic
+      AlarmDescription: Far more calls than a human audience makes; the breaker stops the demo.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{ Name: FunctionName, Value: !Ref DemoFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref TripInvocationsPer5Min
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  BreakerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: docs-index-demo-breaker
+      PermissionsBoundary: !Ref BoundaryPolicyArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: breaker
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:PutFunctionConcurrency
+                Resource: !GetAtt DemoFunction.Arn
+
+  BreakerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: docs-index-demo-breaker
+      CodeUri: infra/breaker/
+      Handler: breaker.handler
+      MemorySize: 128
+      Timeout: 10
+      Role: !GetAtt BreakerRole.Arn
+      Environment:
+        Variables:
+          TARGET_FUNCTION: !Ref DemoFunction
+      Events:
+        Alarm:
+          Type: SNS
+          Properties:
+            Topic: !Ref AlertTopic
+
+Outputs:
+  DemoUrl:
+    Description: Public URL of the demo
+    Value: !GetAtt DemoFunctionUrl.FunctionUrl
+  FunctionName:
+    Value: !Ref DemoFunction

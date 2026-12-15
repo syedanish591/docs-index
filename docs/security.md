@@ -1,7 +1,8 @@
 # Security
 
-Scope: the code in this repository, run locally (stdio), as a local HTTP server, or later in the
-container (milestone 9). Last reviewed with milestone 8 (2026-12-14). Design reasons are in
+Scope: the code in this repository, run locally (stdio), as a local HTTP server, or as the public
+demo on AWS Lambda ([ADR 0012](adr/0012-aws-lambda-demo.md), section "Public demo" below). Last
+reviewed with milestone 9 (2026-12-16). Design reasons are in
 [ADR 0011](adr/0011-security-and-observability.md); this page is the threat model and the checklist.
 
 ## What is protected
@@ -63,6 +64,39 @@ downloaded PDF, a shared drive, upstream docs).
 | Token in logs | Never logged; registered with the log scrubber so a value that slips into a message is masked anyway; `Authorization` and `token` fields are redacted by name |
 | What a holder can do | Read the indexed documents and the index status, nothing else. They cannot write, delete, run anything or read outside the root. Rotate by changing `MCP_TOKEN` and restarting (Secret Manager on Cloud Run) |
 | Leaked LLM keys | Environment only, `SecretStr` in settings, redacted from provider error bodies, never in logs or the cache; `.env` is in `.gitignore`; gitleaks scans new commits |
+
+## Public demo (AWS Lambda, milestone 9)
+
+The demo is the only part of the project that is open to anyone. It differs from the MCP server:
+no token, a browser UI, and money behind it (LLM quotas and the AWS bill). What it exposes: a page,
+`POST /api/ask`, `GET /api/source/{chunk}`, `/api/info`, `/health`. It cannot write, delete, run
+commands or fetch URLs; the corpus is public FastAPI documentation, so confidentiality of the
+documents is not at stake. At stake: **availability for real visitors, the free LLM quotas, the AWS
+bill, the keys and the integrity of answers.**
+
+| Threat | Mitigation | Tests / evidence |
+|---|---|---|
+| One visitor drains the LLM quota | 6 questions needing a live LLM call per visitor per day (60 questions of any kind); example questions and repeated questions cost nothing. The visitor is the Function URL's `sourceIp`, which the client cannot set; `X-Forwarded-For` is ignored | `tests/test_demo_quota.py`, `test_visitor_is_the_function_url_source_ip_not_a_header_the_client_sets` |
+| Many visitors, or one with many addresses, drain it together | A global daily cap (100 live answers, 2,000 questions). Past it the page says so, politely, and the prepared examples keep working. The caps sit far under the free tiers (Gemini and Groq) | `test_global_limit_blocks_every_visitor` |
+| Two requests race for the last slot | Counters are incremented by one conditional DynamoDB write; there is no read-then-write | `DynamoTable.consume` |
+| The limit store fails or is throttled | Fail closed: the question is refused with "busy". The table is provisioned at 5/5 units, so throttling, not a bill, is what a flood produces | `test_storage_failure_refuses` |
+| A failed LLM call burns a visitor's share | The slot is refunded when every provider fails | `test_provider_outage_is_a_503_and_refunds_the_slot` |
+| Cost runaway by flooding the URL | Parallelism is capped by the account limit of 10 concurrent executions (Lambda would not allow reserving 2 on a new account; reserved concurrency is used only by the breaker, which sets it to 0); oversized bodies refused before parsing; a traffic alarm (3,000 invocations in 5 minutes) trips a breaker that sets reserved concurrency to 0 and emails the owner; a monthly budget alert at 1 and 5 USD; 7-day log retention; provisioned DynamoDB; the free allowances are listed in the README cost table | `infra/breaker/breaker.py`, `template.yaml` |
+| Residual cost risk | Between the first request of a flood and the breaker (a few minutes) calls are billed if the free allowances are already spent: at most the order of cents. A slow, steady attack under the alarm threshold (below 10 requests a second) is bounded by the global counters for LLM use, but not for Lambda invocations: at 10 concurrent callers it would cost at most some dollars a month, and the budget alert would email at the first dollar. No WAF (paid) | owner action: watch the email alerts |
+| Prompt injection through a visitor's question | Same pipeline as ADR 0006 and 0010: quotes verified verbatim, citations restricted to chunks shown, images and unquoted URLs removed. The page inserts every server string with `textContent` | `tests/test_injection.py`, `test_answers_never_contain_chunk_text_beyond_verified_quotes` |
+| XSS through answers or source previews | No `innerHTML` anywhere in `app.js`; strict CSP (`default-src 'none'`, scripts and styles only from this origin, no inline code, `frame-ancestors 'none'`), `nosniff`, `no-referrer`; the source preview is plain text with a `<mark>` made from text nodes | `test_page_assets_and_security_headers` |
+| Keys leaked | SSM SecureString, read at cold start by the function role only, registered with the log scrubber; never in the template, the image, GitHub or logs. The OIDC deploy role cannot read them | `test_keys_come_from_ssm_and_are_registered_as_secrets` |
+| Visitor privacy | Addresses are never stored (a keyed daily hash is); questions are logged only as a hash and a length; the page tells visitors that their question goes to an LLM provider | `test_questions_are_not_logged_in_the_demo` |
+| Cache poisoning | The cache holds only this pipeline's own verified answers, keyed by question and index fingerprint; a visitor cannot write an answer, only cause one to be computed | `cacheable()` |
+| Stolen deploy access | No long-lived AWS keys in GitHub. The deploy role can be assumed only by `main` of this repository (not PRs or forks), is limited to `docs-index-demo*` resources, can only create roles that carry a permissions boundary, and cannot read secrets | `infra/bootstrap.yaml` |
+| Supply chain | Locked versions from `uv.lock` into the zip, `pip-audit` on the lock, Actions pinned to SHAs, SAM CLI pinned | CI |
+| A bad deploy | The smoke test runs after each deploy and daily; a failing day emails the owner. Rollback is redeploying the previous commit | `scripts/smoke_test.py`, `smoke.yml` |
+
+Limits of this design (decisions, not oversights): the function URL is open to the whole internet;
+the per-visitor limit is per address, so someone with many addresses gets many shares until the
+global cap; the global cap means a determined visitor can spend the whole day's live answers
+(examples keep working); the breaker needs a manual reset; the model's answer to a new question is
+only as good as the evaluation numbers in the About panel.
 
 ## Checklist (milestone 8)
 
@@ -135,6 +169,5 @@ Each is a decision, not an oversight; the reason is given.
     on 2026-12-14: a placeholder `G-KEY`/`Q-KEY` in `tests/test_llm.py`, FastAPI's public example
     `SECRET_KEY` in two corpus sample files, and an example JWT in the FastAPI docs. They are listed
     by fingerprint, with the reason, in `.gitleaksignore`; no path is ignored as a whole.
-13. **The hosted demo is not built yet** (milestone 9): container hardening, Secret Manager and the
-    Cloud Run limits will be added to this page then.
+13. **The hosted demo is covered by its own section below** (it replaced the Cloud Run plan).
 14. **Injected text can make a provider's JSON mode fail.** Groq rejected 4 of 7 requests on the poisoned corpus (HTTP 400, empty generation) and 0 of 8 on clean questions. The fallback chain then asks the next provider, so an answer still comes, but an attacker can push traffic to the slower or weaker provider and spend the free-tier budget. Not fixed: a retry without JSON mode would give up the format guarantee the quote check relies on.
