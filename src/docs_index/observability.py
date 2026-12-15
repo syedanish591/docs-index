@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -177,5 +178,17 @@ def configure_logging(
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+_log_query_text = True
+
+
+def set_query_logging(enabled: bool) -> None:
+    """Off for a public service: questions are then logged as a short hash and a length."""
+    global _log_query_text
+    _log_query_text = enabled
+
+
 def query_for_log(query: str) -> str:
-    return scrub(" ".join(query.split())[:MAX_QUERY_LOG_CHARS])
+    normal = " ".join(query.split())
+    if not _log_query_text:
+        return f"sha256:{hashlib.sha256(normal.encode()).hexdigest()[:12]} ({len(normal)} chars)"
+    return scrub(normal[:MAX_QUERY_LOG_CHARS])
