@@ -1,0 +1,29 @@
+name: Demo smoke test
+
+# Once a day, ask the live demo three of its prepared example questions and check the answers, the
+# citations and the security headers. Examples are answered from the package, so this uses no LLM
+# quota. A failure makes GitHub email the repository owner. DEMO_URL is a repository variable
+# (the public address, not a secret); the job holds no credentials.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/smoke_test.py
+      - name: Smoke test
+        env:
+          DEMO_URL: ${{ vars.DEMO_URL }}
+        run: |
+          test -n "$DEMO_URL" || { echo "set the DEMO_URL repository variable" >&2; exit 2; }
+          python3 scripts/smoke_test.py "$DEMO_URL"
