@@ -5,10 +5,13 @@ Description: >-
   Deployed once by a human with an admin-capable identity; CI never touches this stack.
 
 Parameters:
-  GitHubRepo:
+  GitHubSubjectPrefix:
     Type: String
-    Default: syedanish591/docs-index
-    Description: owner/name of the repository allowed to deploy.
+    Default: repo:syedanish591@273637040/docs-index@1494252562
+    Description: >-
+      The "sub" prefix GitHub puts in this repository's OIDC tokens. This repository uses immutable
+      subjects (owner and repository ids, so a renamed or recreated repository cannot match). Read it
+      with: gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
   GitHubBranch:
     Type: String
     Default: main
@@ -97,7 +100,7 @@ Resources:
               StringEquals:
                 "token.actions.githubusercontent.com:aud": sts.amazonaws.com
                 # Exactly this repository and exactly this branch: not forks, not pull requests.
-                "token.actions.githubusercontent.com:sub": !Sub repo:${GitHubRepo}:ref:refs/heads/${GitHubBranch}
+                "token.actions.githubusercontent.com:sub": !Sub ${GitHubSubjectPrefix}:ref:refs/heads/${GitHubBranch}
       Policies:
         - PolicyName: deploy-docs-index-demo
           PolicyDocument:

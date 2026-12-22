@@ -85,7 +85,9 @@ requests. Without it, ten concurrent callers answering cheap rejections for a mo
 than the free tier covers. Restoring service is one CLI command (in the breaker's docstring).
 
 **Deployment by OIDC, least privilege.** `infra/bootstrap.yaml`, applied once by the owner, creates
-the deploy role. Its trust policy accepts only `repo:syedanish591/docs-index:ref:refs/heads/main`, so
+the deploy role. Its trust policy accepts only `repo:syedanish591@273637040/docs-index@1494252562:ref:refs/heads/main` (GitHub's
+immutable subject: owner and repository ids, so a renamed or recreated repository cannot match; the first
+deploy failed with the name-based form because this repository already issues immutable subjects), so
 pull requests, forks and other branches cannot assume it. Its permissions name this stack's
 resources only (`docs-index-demo*`); it can create IAM roles only with the permissions boundary
 attached and only under that name prefix, and cannot read the SSM parameters, touch the OIDC
