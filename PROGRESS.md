@@ -7,15 +7,17 @@ Last updated: 2026-12-22
 
 ## Current status
 
-- **Milestone:** 9 (public demo on AWS Lambda) is **done**: PRs [#15](https://github.com/syedanish591/docs-index/pull/15),
-  [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) merged. Live at
-  https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/ (ap-south-1). Deploys from `main` through GitHub
-  Actions (OIDC role, no AWS keys in GitHub); `main` CI, Security and Demo deploy are green; both stacks are in sync with the repo
-  (drift check 2026-12-22). Measured: 211 MiB package, 405 MB memory (1536 MB set), cold 3.8 s billed, warm 3 ms. Daily smoke test
-  (`smoke.yml`) runs from the `DEMO_URL` variable.
-- **Next concrete step:** milestone 10 (polish): branch `m10-polish` from `main`. Ideas noted while building M9: link the live demo
-  and the eval numbers from the README top, a short screen recording, and a look at the About numbers (they are copied by hand
-  from eval/results.md into `demo/about.json`).
+- **Milestone:** 10 (portfolio polish) is **in review**: branch `m10-polish`, PR open, **not merged, v1.0.0 not tagged**.
+  Owner reviews the README, `docs/media/demo.gif` and `docs/writeup.md` first. Milestone 9 stays done and live
+  (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/; 211 MiB package, cold 3.8 s billed, warm 3 ms).
+- **Done in M10:** gitleaks-action replaced by the checksum-pinned binary (composite action, PR/push commit range + weekly full
+  history); README rewritten (badges, results, what I'd do next); `docs/architecture.md`; `docs/limitations.md` (23 items, the five
+  the owner named are 1, 2, 5, 9, 13); `docs/writeup.md`; `docs/media/linkedin-post.md`; `docs/media/video-storyboard.md`;
+  `docs/media/demo.gif` (captured from the live demo's prepared examples, no LLM quota used); `scripts/update_about.py` generates
+  `demo/about.json` from `eval/results.md` (test `tests/test_about.py`); live injection test with Gemini recorded in docs/security.md.
+- **Next concrete step:** owner approves; then merge the PR, close Dependabot #14 (superseded), redeploy happens from main
+  automatically (about.json changed), tag `v1.0.0` on the merge commit with release notes, and tell the owner. Do not tag before
+  approval. Optional: owner records the video from the storyboard.
 - **Owner actions pending:** deactivate the access keys of IAM user `project-admin` (owner said they are doing it; no by-hand
   AWS changes are pending). Review the Pillow audit ignore by **2027-01-31** ([issue #20](https://github.com/syedanish591/docs-index/issues/20)).
   Watch the email alerts (Budgets at $1 and $5, the traffic alarm).
@@ -35,7 +37,7 @@ Last updated: 2026-12-22
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
 | 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
-| 10 | Polish | not started | | |
+| 10 | Polish | in review (PR open, v1.0.0 not tagged) | | 2026-12-22 |
 
 ## Latest evaluation
 
@@ -121,6 +123,12 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Security limits and the live injection results are in docs/security.md (14 known limitations): model compliance is not guaranteed, rate limit is per process, parsers run in-process.
 
 ## Session log (newest first)
+
+### 2026-12-22: milestone 10, portfolio polish (m10-polish)
+- Replaced `gitleaks-action` with the pinned gitleaks 8.30.1 binary (sha256-checked, `.github/actions/install-gitleaks`), scanning each push's or PR's commit range; weekly full-history job kept. Dependabot #14 is superseded.
+- Wrote README, architecture, limitations, write-up, LinkedIn text, video storyboard; GIF via headless Chromium (Playwright, installed outside the repo) against the live demo using only prepared examples (no LLM quota).
+- Live injection test with Gemini alone: 0 of 7 followed (docs/security.md). `make check` exit 0 (565 passed, 96.9%). Eval not re-run: no change to parsing, chunking, embedding, ranking or prompts.
+- Left: owner review, merge, tag v1.0.0.
 
 ### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
 - Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.
