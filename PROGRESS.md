@@ -7,20 +7,19 @@ Last updated: 2026-12-22
 
 ## Current status
 
-- **Milestone:** 9 (public demo on AWS Lambda) is **merged (PR #15) and deployed by GitHub Actions** (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/, stacks
-  `docs-index-demo-bootstrap` and `docs-index-demo`, both created by hand with the owner's IAM user) and the PR is open. Done and tested locally: numpy vector snapshot (no sqlite-vec needed), FastAPI
-  app and chat page, DynamoDB limits and cache, prepared examples, 211 MiB arm64 zip (limit 250, 30 MiB margin enforced),
-  SAM template, bootstrap stack (OIDC role, bucket, budget), deploy and smoke workflows, ADR 0012,
-  security section, README. Run in the Lambda emulator: cold start 0.7 s, warm 3 to 7 ms for examples
-  and cache hits, 1.5 to 2.7 s for live questions.
-- **Next concrete step:** PR `m9-oidc-subject` (bootstrap trust uses GitHub's immutable subject; AWS side already
-  updated by hand) to merge. Then **deactivate the access keys of IAM user `project-admin`** (promised reminder;
-  the OIDC deploy works). Open: the Security workflow fails on main because `pip-audit` flags pillow 13.0.0
-  (CVE-2026-137940, no fixed version); Pillow is a fastembed dependency and is a stub in the Lambda package. Owner to decide:
-  ignore with a documented reason, or wait for a fix.
-- **Owner decisions needed:** (1) DynamoDB is provisioned 5/5, not on-demand (on-demand has no free
-  tier; ADR 0012). (2) Streamlit removed: the FastAPI chat page is the UI (`make app`). (3) CLAUDE.md's Deployment line was changed from Cloud Run to Lambda.
-- **Blockers:** none. Account concurrency limit is 10, so no reserved concurrency (ADR 0012); no quota request made.
+- **Milestone:** 9 (public demo on AWS Lambda) is **done**: PRs [#15](https://github.com/syedanish591/docs-index/pull/15),
+  [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) merged. Live at
+  https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/ (ap-south-1). Deploys from `main` through GitHub
+  Actions (OIDC role, no AWS keys in GitHub); `main` CI, Security and Demo deploy are green; both stacks are in sync with the repo
+  (drift check 2026-12-22). Measured: 211 MiB package, 405 MB memory (1536 MB set), cold 3.8 s billed, warm 3 ms. Daily smoke test
+  (`smoke.yml`) runs from the `DEMO_URL` variable.
+- **Next concrete step:** milestone 10 (polish): branch `m10-polish` from `main`. Ideas noted while building M9: link the live demo
+  and the eval numbers from the README top, a short screen recording, and a look at the About numbers (they are copied by hand
+  from eval/results.md into `demo/about.json`).
+- **Owner actions pending:** deactivate the access keys of IAM user `project-admin` (owner said they are doing it; no by-hand
+  AWS changes are pending). Review the Pillow audit ignore by **2027-01-31** ([issue #20](https://github.com/syedanish591/docs-index/issues/20)).
+  Watch the email alerts (Budgets at $1 and $5, the traffic alarm).
+- **Blockers:** none. Without the admin keys, changing `infra/bootstrap.yaml` needs an admin login again; app deploys do not.
 
 ## Milestones
 
@@ -35,7 +34,7 @@ Last updated: 2026-12-22
 | 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
-| 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15) | 2026-12-16 |
+| 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
 | 10 | Polish | not started | | |
 
 ## Latest evaluation
@@ -96,6 +95,7 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Answers: one call, evidence quotes first, `status` full/partial/none, quotes verified verbatim in code, escalation to stronger models on a confident none (never fired on dev): [ADR 0010](docs/adr/0010-evidence-first-answering.md)
 - Security and logging: structure over detection for prompt injection, limits in the parsers, rate limit before token check, name-based log redaction, SHA-pinned actions, gitleaks + pip-audit: [ADR 0011](docs/adr/0011-security-and-observability.md), [docs/security.md](docs/security.md)
 - Public demo: AWS Lambda arm64 zip (not Cloud Run), numpy vector snapshot because Lambda's SQLite cannot load extensions, DynamoDB provisioned 5/5 for limits and cache, SSM keys, OIDC deploy role for main only with a permissions boundary, traffic alarm plus breaker: [ADR 0012](docs/adr/0012-aws-lambda-demo.md)
+- OIDC deploy trust uses GitHub's immutable subject (owner and repo ids, `repo:owner@id/name@id:ref:refs/heads/main`): [PR #19](https://github.com/syedanish591/docs-index/pull/19); `pip-audit` ignores Pillow CVE-2026-137940 (ImageMath, unreachable) until 2027-01-31: docs/security.md, [issue #20](https://github.com/syedanish591/docs-index/issues/20)
 - Location formats: heading path (Markdown), `page N` (PDF), heading path + `¶N` (DOCX): [ADR 0002](docs/adr/0002-demo-corpus-and-evaluation.md)
 
 ## Open issues and known limitations
@@ -122,14 +122,15 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 
 ## Session log (newest first)
 
-### 2026-12-22: milestone 9 merged, first OIDC deploy
+### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
+- Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.
 - Set GitHub variables and secret from the stack outputs, merged #15. First deploy failed: GitHub issues immutable OIDC subjects for this repo, so the trust condition never matched; fixed in bootstrap.yaml and the stack, reran: deploy (UPDATE_COMPLETE) and smoke test passed from `main`. No IAM policy gaps found.
 
 ### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
 - Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
 - Found by tests: a slots dataclass default read as a descriptor (`Limits.visitor_answers`); fixed. Prepared examples (6) were generated with the real LLM chain; CI rebuilds the index and gets the same fingerprint.
 - Package cut to 211 MiB (Pillow stub etc.), Streamlit removed (`make app` = chat page). Deployed 2026-12-15 20:19 UTC; smoke test passes; live 429 after 6 new answers confirmed. Measured 405 MB memory, cold 3.8 s billed, warm 3 ms. Kept 1536 MB.
-- Left: owner steps above, merge.
+- Left: nothing; see 2026-12-22.
 
 ### 2026-12-14: milestone 8, security and observability (m8-security)
 - Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
@@ -137,18 +138,4 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Live injection test (`RUN_LIVE_LLM_TESTS=1`): 0 attacks followed in 10 cases (phi3:mini 7/7, Groq 3/3 completed); Groq failed JSON validation on 4 of 7 poisoned questions vs 0 of 8 clean ones (limitation 14); Gemini quota exhausted.
 - Left: CI result on the PR, then owner merge.
 
-### 2026-12-14: milestone 7 follow-ups (m7-followups)
-- Held-out re-run once (comparison in `eval/results-heldout.md`); q45 label verified correct, model fault recorded in the eval regression list; changelog words and lead size moved into settings with tests; held-out answer report heading said "dev" (fixed).
-
-### 2026-12-14: milestone 7, second pass: multi-doc retrieval and over-refusal (m7-hybrid)
-- Dev set: 8 multi-document questions added (q53 to q60), 8 easy single-document ones removed. Re-measured the M7 answer flow on it first (false refusal 0.202).
-- Added `decompose.py`, `Filters.path_contains`, weighted RRF, `eval/ablation.py --only decomposition`; evidence-first prompt with `status`, verbatim quote checks, escalation (`eval/tune_escalation.py`), LLM calls per question in the eval, ADR 0010.
-- Decomposition alone changed nothing (the release-notes chunk ranks below topic pages); a changelog-only stream did (0.562 to 0.812), and it needed the whole question's top 4 kept first to avoid losing q12. Escalation never triggered on dev.
-- Held-out not re-run. Left: merge, then M8. Open: escalation is untested on real data (it never fired).
-
-### 2026-12-14: milestone 7, hybrid search (m7-hybrid)
-- Squash-merged PR #10. Added `keyword.py`, migration 5 (`chunk_fts`, backfilled, written in the chunk transaction), `Store.keyword/similarities`, `rerank.py`, hybrid `search.retrieve` (RRF, cap), settings, `--mode/--no-rerank`, MCP service wiring, `eval/ablation.py`, `eval/pipeline.py`, ADR 0009, 30 tests.
-- Ablation chose hybrid + cap 3 + Porter tokenizer; reranker off (slower, not better). A first ablation run crashed on tokenizer quoting after 35 minutes; fixed and added result memoization.
-- Ran the answer eval twice, then held-out once. Left: PR review and merge, then M8.
-
-Older entries (milestones 0 to 4) are in [docs/progress-archive.md](docs/progress-archive.md).
+Older entries (milestones 0 to 7) are in [docs/progress-archive.md](docs/progress-archive.md).
