@@ -70,4 +70,4 @@ jobs:
       # Exactly the versions in uv.lock, runtime and dev. --no-deps because the file is already the
       # full resolved set; --disable-pip so the audit never resolves anything itself.
       - run: uv export --locked --no-emit-project --no-hashes -o requirements-audit.txt
-      - run: uvx pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip --strict
+      - run: uvx pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip --strict --ignore-vuln CVE-2026-137940  # reviewed advisory, docs/security.md, review by 2027-01-31, issue #20

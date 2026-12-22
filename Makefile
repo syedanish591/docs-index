@@ -38,7 +38,7 @@ fmt:
 
 audit:
 	uv export --locked --no-emit-project --no-hashes -o .docs-index/requirements-audit.txt
-	uvx pip-audit==2.10.1 -r .docs-index/requirements-audit.txt --no-deps --disable-pip --strict
+	uvx pip-audit==2.10.1 -r .docs-index/requirements-audit.txt --no-deps --disable-pip --strict --ignore-vuln CVE-2026-137940
 
 check: lint typecheck test
 
