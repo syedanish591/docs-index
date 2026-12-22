@@ -7,19 +7,22 @@ Last updated: 2026-12-23
 
 ## Current status
 
-- **Milestone:** 11 (local GUI, `docs-index ui`) is **in progress** on branch `m11-gui`; plan in
-  [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md), five PRs (A to E), one at a time, each
-  approved by the owner before it starts. Milestones 0 to 10 are complete (v1.0.0 tagged).
-- **PR A (foundation): built, `make check` exit 0, PR open and waiting for the owner's review.** Next after
-  merge: PR B (folders and indexing). Before PR B, list what will change and wait for approval.
-- **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; retrieval eval
-  must stay identical (comparison shown in PR D); no test calls a real LLM or touches folders outside
-  temporary directories; PR B reports memory with 1 and 3 folders and the time to index 1,000 files;
+- **Milestone:** 11 (local GUI, `docs-index ui`) in progress; plan in
+  [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md), five PRs (A to E), one at a time, each approved
+  by the owner before it starts. Milestones 0 to 10 are complete (v1.0.0 tagged).
+- **PR A (foundation): merged** ([#24](https://github.com/syedanish591/docs-index/pull/24)). **PR B (folders and indexing): built,
+  `make check` exit 0, PR open and waiting for the owner's review** (branch `m11-b-folders`). Next after merge: PR C
+  (ask one folder, source preview, Open and Reveal, history). Before PR C, list what will change and wait for approval.
+- **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; retrieval eval must stay
+  identical (full comparison shown in PR D); no test calls a real LLM or touches folders outside temporary directories;
   stop before tagging v1.1.0 and show the README section and the screenshot.
-- **Security table coverage (plan):** PR A tests rows cross-site, DNS rebinding, other program, script
-  injection (CSP and `textContent`), key and file-mode leaks. Still to come with their routes: reading files
-  outside a folder, sensitive-folder blocklist, Open allowlist (PR B/C), prompt injection through ask (PR C),
-  cloud confirm and folder limits (PR B).
+- **PR B numbers** ([docs/measurements-m11.md](docs/measurements-m11.md)): 1,000 files index in 96 s; memory 328 MB with 1 folder,
+  338 MB with 3 (target 600). A content-heavy folder peaked at 1.38 GB with the CLI's batch of 32 (the CLI alone: 1.64 GB, same
+  as v1.0.0), so the app embeds 8 at a time: 588 MB peak, about 10% slower. Retrieval eval byte-identical to v1.0.0.
+- **Security table coverage (plan):** A: cross-site, DNS rebinding, other program, script injection (CSP, `textContent`), key and file-mode
+  leaks. B: sensitive-folder blocklist (with the iCloud and CloudStorage allowances), overlap, cloud confirm, folder and file limits,
+  index and cache file modes, production still refuses `/private`. Still to come with their routes (PR C): reading files outside a
+  folder (`/api/source`), the Open allowlist, prompt injection through ask.
 - **Owner actions pending:** the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post;
   deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
   ([issue #20](https://github.com/syedanish591/docs-index/issues/20)); watch the email alerts.
@@ -40,7 +43,7 @@ Last updated: 2026-12-23
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
 | 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
 | 10 | Polish (v1.0.0) | done, except the owner's QuickTime video | [#23](https://github.com/syedanish591/docs-index/pull/23) | 2026-12-23 |
-| 11 | Local GUI (v1.1.0), PRs A to E | A in review | | |
+| 11 | Local GUI (v1.1.0), PRs A to E | A merged, B in review | [#24](https://github.com/syedanish591/docs-index/pull/24) (A) | 2026-12-23 |
 
 ## Latest evaluation
 
@@ -126,6 +129,15 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Security limits and the live injection results are in docs/security.md (14 known limitations): model compliance is not guaranteed, rate limit is per process, parsers run in-process.
 
 ## Session log (newest first)
+
+### 2026-12-23: milestone 11, PR B folders and indexing (m11-b-folders)
+- Hooks in existing code, all optional and off by default: `index_folder(progress, cancel)`, `Syncer(work_lock, on_event)` plus a root check before every scan (an unplugged drive used to empty the index, CLI `watch` too), `SharedEmbedder`, `FastEmbedder(batch_size)`. Same files indexed with and without the hooks give identical chunks and vectors (test).
+- `gui/`: `paths.py` (blocklist, browse, bounded preview), `registry.py` folder operations, `events.py` (SSE bus), `workspace.py` (workspace per folder, shared model, status, remove/reindex/pause), nine routes, the dashboard page, `scripts/measure_gui.py`, ADR 0013 addendum, security.md rows.
+- Owner's changes: iCloud Drive and `~/Library/CloudStorage` allowed (rest of `~/Library` blocked); a test-only `UiConfig.system_exempt` for macOS `/private` temp folders, unreachable from CLI, env or settings (tests prove it); a per-folder embedding cache `indexes/<id>.cache.db` (editing one paragraph of a 40-section file re-embeds only that chunk); re-index is a rebuild and the dialog says answers are unavailable; a warning when a folder grows past 20,000 files; "Downloading model" as a status.
+- Found by measuring and testing: memory peaks at 1.4 to 1.6 GB on long passages with batch 32 (the CLI at v1.0.0 too), fixed for the app with batch 8; a restart right after Ctrl+C failed with "Address already in use" (TIME_WAIT; now `SO_REUSEADDR`, still refuses a live listener); an open event stream kept Ctrl+C waiting (graceful-shutdown timeout, shutdown now 0.4 s); system-folder rule must come before the data-folder rule so `/var` says "system folder".
+- Real browser run (headless Chromium, real model, outside the repo): connect, index, failed list, pause and resume, rename with HTML in the name, re-index, remove; no console errors, hostile file name inert, files intact.
+- `make check` exit 0; `make sync-loop` 20 of 20 (now also runs the GUI folder tests).
+
 
 ### 2026-12-23: milestone 11, PR A foundation (m11-gui)
 - Plan moved to `docs/plans/m11-local-gui.md`. Built `gui/` (paths, registry, security, app, launch, static shell), `docs-index ui` (`--port` 8790, `--no-browser`, `--data-dir`), ADR 0013, a GUI section in docs/security.md, CLAUDE.md note, FastAPI into the main dependencies (`uv.lock` +2 lines; Lambda group untouched).

@@ -11,9 +11,11 @@ import logging
 import os
 import stat
 from pathlib import Path
+from typing import cast
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp
 
 from docs_index.gui import security
 from docs_index.gui.paths import tighten
@@ -84,10 +86,12 @@ def test_form_post_is_415(signed_in: TestClient) -> None:
 
 
 def test_json_post_passes_the_gate(signed_in: TestClient) -> None:
-    # No such route yet: the router answers 404/405, which proves the gatekeeper let it through.
-    assert signed_in.post("/api/folders", json={}).status_code in {404, 405}
+    # A route that does not exist: 404/405 from the router proves the gatekeeper let it through.
+    assert signed_in.post("/api/no-such-route", json={}).status_code in {404, 405}
     mixed = signed_in.post(
-        "/api/folders", content="{}", headers={"content-type": "Application/JSON; charset=utf-8"}
+        "/api/no-such-route",
+        content="{}",
+        headers={"content-type": "Application/JSON; charset=utf-8"},
     )
     assert mixed.status_code in {404, 405}
 
@@ -350,3 +354,351 @@ def test_wal_files_are_born_private(tmp_path: Path) -> None:
         registry.close()
     finally:
         os.umask(previous)
+
+
+# =========================================================================================
+# PR B rows: sensitive folders, data sent to the cloud, exhausting the Mac, leaking history
+# =========================================================================================
+
+
+def _mkdir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
+def gui(tmp_path: Path):  # type: ignore[no-untyped-def]
+    from tests.gui_support import running_gui
+
+    with running_gui(tmp_path) as running:
+        yield running
+
+
+def refused(gui, path: str | Path) -> str:  # type: ignore[no-untyped-def]
+    """The reason both the preview and the connect call give; nothing may be registered."""
+    check = gui.client.post("/api/folders/check", json={"path": str(path)}).json()
+    assert check["ok"] is False and check["reason"], path
+    connect = gui.connect(path)
+    assert connect.status_code == 400, (path, connect.text)
+    assert connect.json()["message"] == check["reason"]
+    assert gui.items() == []
+    return str(check["reason"])
+
+
+def test_blocked_folders_are_refused_with_their_reason(gui) -> None:  # type: ignore[no-untyped-def]
+    home = gui.home
+    _mkdir(home / ".ssh")
+    _mkdir(home / "Library" / "Application Support")
+    _mkdir(home / "Library" / "Mobile Documents" / "com~apple~Notes")
+    _mkdir(home / "Documents" / ".git")
+    cases = {
+        "/": "whole disk",
+        str(home): "home folder",
+        str(home / ".ssh"): "hidden",
+        str(home / "Documents" / ".git"): "hidden",
+        str(home / "Library"): "Library",
+        str(home / "Library" / "Application Support"): "Library",
+        str(home / "Library" / "Mobile Documents"): "Library",
+        str(home / "Library" / "Mobile Documents" / "com~apple~Notes"): "Library",
+        "~": "home folder",
+        "~/.ssh": "hidden",
+        "/etc": "system folder",
+        "/usr": "system folder",
+        "/var": "system folder",
+    }
+    for system in ("/System", "/private/etc", "/Library", "/Applications", "/proc"):
+        if Path(system).is_dir():
+            cases[system] = "system folder"
+    for path, expect in cases.items():
+        assert expect in refused(gui, path), path
+
+
+def test_bad_paths_are_refused(gui) -> None:  # type: ignore[no-untyped-def]
+    (gui.home / "file.md").write_text("x", "utf-8")
+    for path, expect in {
+        "": "enter a folder path",
+        "relative/dir": "full path",
+        "../etc": "full path",
+        str(gui.home / "missing"): "does not exist",
+        str(gui.home / "file.md"): "file, not a folder",
+        "x\x00y": "enter a folder path",
+    }.items():
+        assert expect in refused(gui, path), path
+
+
+def test_symlinks_to_blocked_places_are_resolved_before_the_check(gui) -> None:  # type: ignore[no-untyped-def]
+    (gui.home / "Documents").mkdir(parents=True)
+    ssh = _mkdir(gui.home / ".ssh")
+    (gui.home / "Documents" / "innocent").symlink_to(ssh)
+    (gui.home / "Documents" / "etc-link").symlink_to("/etc")
+    (gui.home / "Documents" / "home-link").symlink_to(gui.home)
+    assert "hidden" in refused(gui, gui.home / "Documents" / "innocent")
+    assert "system folder" in refused(gui, gui.home / "Documents" / "etc-link")
+    assert "home folder" in refused(gui, gui.home / "Documents" / "home-link")
+
+
+def test_the_apps_own_data_folder_is_refused(gui) -> None:  # type: ignore[no-untyped-def]
+    assert "own data" in refused(gui, gui.data)
+    assert "own data" in refused(gui, gui.data / "indexes")
+    assert "own data" in refused(gui, gui.tmp)  # a folder that contains the data folder
+
+
+def test_icloud_drive_and_cloudstorage_are_allowed_but_the_rest_of_library_is_not(gui) -> None:  # type: ignore[no-untyped-def]
+    home = gui.home
+    icloud = _mkdir(home / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "Notes")
+    (icloud / "a.md").write_text("# A\n\ntext", "utf-8")
+    dropbox = _mkdir(home / "Library" / "CloudStorage" / "Dropbox" / "Work")
+    drive = _mkdir(home / "Library" / "CloudStorage" / "GoogleDrive-me@example.com" / "My Drive")
+    (dropbox / "b.md").write_text("# B\n\ntext", "utf-8")
+    top = home / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
+    for path in (icloud, top, dropbox, drive, home / "Library" / "CloudStorage"):
+        check = gui.client.post("/api/folders/check", json={"path": str(path)}).json()
+        assert check["ok"], (path, check["reason"])
+    assert gui.connect_ready(icloud, "iCloud notes")["documents"] == 1
+    assert gui.connect_ready(dropbox, "Dropbox work")["documents"] == 1
+    # Look-alikes stay blocked: a sibling container, and a name that only starts the same way.
+    _mkdir(home / "Library" / "CloudStorageX")
+    _mkdir(home / "Library" / "Mobile Documents" / "com~apple~CloudDocsX")
+    for path in (
+        home / "Library" / "CloudStorageX",
+        home / "Library" / "Mobile Documents" / "com~apple~CloudDocsX",
+    ):
+        assert gui.client.post("/api/folders/check", json={"path": str(path)}).json()["ok"] is False
+
+
+def test_browse_marks_library_blocked_and_lets_you_walk_into_the_cloud_folders(gui) -> None:  # type: ignore[no-untyped-def]
+    home = gui.home
+    _mkdir(home / "Library" / "CloudStorage" / "Dropbox")
+    _mkdir(home / "Library" / "Caches")
+    _mkdir(home / "Documents" / "notes")
+    (home / "Documents" / "readme.md").write_text("x", "utf-8")
+    _mkdir(home / ".hidden")
+    top = gui.client.get("/api/browse").json()
+    names = {e["name"]: e for e in top["entries"]}
+    assert top["path"] == str(home.resolve()) and set(names) == {
+        "Documents",
+        "Library",
+    }  # no files, no hidden
+    assert names["Library"]["blocked"] and "Library" in names["Library"]["reason"]
+    assert not names["Documents"]["blocked"]
+    library = gui.client.get("/api/browse", params={"path": names["Library"]["path"]}).json()
+    assert {e["name"]: e["blocked"] for e in library["entries"]} == {
+        "CloudStorage": False,
+        "Caches": True,
+    }
+    storage = gui.client.get(
+        "/api/browse", params={"path": str(home / "Library" / "CloudStorage")}
+    ).json()
+    assert [(e["name"], e["blocked"]) for e in storage["entries"]] == [("Dropbox", False)]
+    assert storage["parent"] == str(home.resolve() / "Library")
+    assert [c["name"] for c in storage["breadcrumbs"]][-2:] == ["Library", "CloudStorage"]
+    assert gui.client.get("/api/browse", params={"path": "relative"}).status_code == 400
+    assert gui.client.get("/api/browse", params={"path": str(home / "nope")}).status_code == 400
+    assert gui.client.get("/api/browse", params={"path": "~"}).json()["path"] == str(
+        home.resolve()
+    )  # ~ is the app's home
+
+
+def test_overlapping_folders_are_refused(gui) -> None:  # type: ignore[no-untyped-def]
+    parent = gui.folder("projects", {"readme.md": "# Hi\n\ntext"})
+    child = _mkdir(parent / "web")
+    sibling = gui.folder("other", 1)
+    gui.connect_ready(parent, "Projects")
+    assert "already connected as “Projects”" in refused_keep(gui, parent)
+    assert "inside “Projects”" in refused_keep(gui, child)
+    assert "contains “Projects”" in refused_keep(gui, parent.parent)
+    assert gui.client.post("/api/folders/check", json={"path": str(sibling)}).json()["ok"]
+
+
+def refused_keep(gui, path: Path) -> str:  # type: ignore[no-untyped-def]
+    """Like ``refused`` but other folders may already be connected."""
+    check = gui.client.post("/api/folders/check", json={"path": str(path)}).json()
+    assert check["ok"] is False
+    before = len(gui.items())
+    connect = gui.connect(path)
+    assert connect.status_code == 400 and connect.json()["message"] == check["reason"]
+    assert len(gui.items()) == before
+    return str(check["reason"])
+
+
+@pytest.mark.skipif(os.name == "nt" or os.getuid() == 0, reason="needs a normal user")
+def test_a_folder_the_user_cannot_read_says_how_to_allow_it(gui) -> None:  # type: ignore[no-untyped-def]
+    locked = gui.folder("locked", 1)
+    locked.chmod(0)
+    try:
+        assert "System Settings" in refused(gui, locked)
+    finally:
+        locked.chmod(0o700)
+
+
+# -- data sent to the cloud --------------------------------------------------------------
+
+
+def test_connecting_without_the_cloud_acknowledgement_is_refused(gui) -> None:  # type: ignore[no-untyped-def]
+    path = gui.folder("notes", 2)
+    for body in ({"path": str(path)}, {"path": str(path), "cloud_ack": False}):
+        response = gui.client.post("/api/folders", json=body)
+        assert response.status_code == 400 and "cloud notice" in response.json()["message"]
+    assert gui.items() == [] and gui.index_files() == []  # not even an index was created
+    registry = Registry.open(gui.data / "app.db")
+    assert registry.folders() == []
+    registry.close()
+
+
+def test_the_acknowledgement_is_stored_with_its_date(gui) -> None:  # type: ignore[no-untyped-def]
+    from datetime import UTC, datetime, timedelta
+
+    item = gui.connect_ready(gui.folder("notes", 1))
+    stamp = datetime.fromisoformat(item["cloud_ack_at"])
+    assert abs(datetime.now(UTC) - stamp) < timedelta(minutes=2)
+    registry = Registry.open(gui.data / "app.db")
+    assert registry.folders()[0].cloud_ack_at == item["cloud_ack_at"]
+    registry.close()
+
+
+# -- exhausting the Mac ------------------------------------------------------------------
+
+
+def test_folder_and_file_limits_are_refused_with_a_clear_message(tmp_path: Path) -> None:
+    from docs_index.gui.workspace import Limits
+    from tests.gui_support import running_gui
+
+    with running_gui(tmp_path, limits=Limits(max_folders=2, max_files=5)) as gui:
+        assert gui.connect_ready(gui.folder("one", 1))["documents"] == 1
+        assert gui.connect_ready(gui.folder("two", 1))["documents"] == 1
+        third = gui.folder("three", 1)
+        message = gui.connect(third).json()["message"]
+        assert "at most 2 folders" in message
+        assert len(gui.items()) == 2
+        check = gui.client.post("/api/folders/check", json={"path": str(third)}).json()
+        assert check["ok"] is False and "at most 2 folders" in check["reason"]
+    (tmp_path / "second").mkdir()
+    with running_gui(tmp_path / "second", limits=Limits(max_folders=5, max_files=5)) as gui:
+        crowded = gui.folder("crowded", 6)
+        reason = refused(gui, crowded)
+        assert "more than 5 supported files" in reason and "smaller folder" in reason
+
+
+def test_the_default_limits_are_the_plans(gui) -> None:  # type: ignore[no-untyped-def]
+    from docs_index.gui import paths
+
+    assert paths.MAX_FOLDERS == 10 and paths.MAX_FILES == 20_000
+    assert gui.client.get("/api/folders").json()["limits"] == {"folders": 10, "files": 20000}
+
+
+def test_a_huge_walk_gives_up_instead_of_scanning_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from docs_index.gui import paths
+    from tests.gui_support import running_gui
+
+    monkeypatch.setattr(paths, "PREVIEW_ENTRY_CAP", 10)
+    with running_gui(tmp_path) as gui:
+        busy = gui.folder("busy", {f"p{n}.txt": "x" for n in range(30)})
+        assert "too many files to scan" in refused(gui, busy)
+
+
+# -- leaking history: the new files ------------------------------------------------------
+
+
+def test_index_and_cache_files_are_private_even_with_a_permissive_umask(tmp_path: Path) -> None:
+    from tests.gui_support import running_gui
+
+    previous = os.umask(0o022)
+    try:
+        with running_gui(tmp_path) as gui:
+            item = gui.connect_ready(gui.folder("notes", 3))
+            (gui.home / "Documents" / "notes" / "more.md").write_text("# More\n\ntext", "utf-8")
+            wait = __import__("tests.gui_support", fromlist=["wait_until"]).wait_until
+            wait("more", lambda: gui.item(item["id"])["documents"] == 4)
+            files = [p for p in gui.index_files() if p.name.startswith(item["id"])]
+            names = {p.name for p in files}
+            assert {f"{item['id']}.db", f"{item['id']}.cache.db"} <= names
+            for path in [
+                gui.data,
+                gui.data / "indexes",
+                gui.data / "models",
+                *files,
+                gui.data / "app.db",
+            ]:
+                mode = stat.S_IMODE(path.stat().st_mode)
+                assert mode == (0o700 if path.is_dir() else 0o600), f"{path.name}: {oct(mode)}"
+    finally:
+        os.umask(previous)
+
+
+def test_folder_responses_and_logs_never_hold_keys(gui, caplog: pytest.LogCaptureFixture) -> None:  # type: ignore[no-untyped-def]
+    caplog.set_level(logging.DEBUG)
+    item = gui.connect_ready(gui.folder("notes", 2))
+    body = (
+        gui.client.get("/api/folders").text
+        + gui.client.get(f"/api/folders/{item['id']}/failed").text
+    )
+    body += (
+        gui.client.get("/api/browse").text
+        + gui.client.post("/api/folders/check", json={"path": "/etc"}).text
+    )
+    ours = " ".join(
+        f"{r.getMessage()} {vars(r)}" for r in caplog.records if r.name.startswith("docs_index")
+    )
+    for secret in (GEMINI_KEY, GROQ_KEY, TOKEN):
+        assert secret not in body and secret not in ours
+
+
+# -- the shipped app still refuses system folders ----------------------------------------
+
+
+def test_the_production_app_refuses_private_and_the_test_hook_is_not_reachable(
+    tmp_path: Path,
+) -> None:
+    """``system_exempt`` exists only in ``UiConfig``; `docs-index ui` builds the app without it."""
+    import argparse
+
+    from docs_index import cli
+    from docs_index.gui.launch import prepare
+
+    launch = prepare(0, tmp_path / "data")
+    try:
+        app = cast(ASGIApp, launch.server.config.app)
+        client = TestClient(app, base_url=f"http://127.0.0.1:{launch.port}", follow_redirects=False)
+        assert client.get(launch.launch_url.split(f":{launch.port}", 1)[1]).status_code == 303
+        probes = [
+            Path("/etc"),
+            Path("/private/etc"),
+            Path("/private/var"),
+            Path("/private/tmp"),
+            tmp_path.resolve(),
+        ]
+        if str(tmp_path.resolve()).startswith("/private/"):  # macOS: pytest's own tmp folders
+            probes.append(tmp_path.resolve() / "data")
+        for probe in probes:
+            if not probe.exists():
+                continue
+            reply = client.post("/api/folders/check", json={"path": str(probe)}).json()
+            assert reply["ok"] is False, probe
+        macos_tmp = tmp_path.resolve()
+        if str(macos_tmp).startswith("/private/"):
+            plain = macos_tmp / "notes"
+            plain.mkdir()
+            reply = client.post("/api/folders/check", json={"path": str(plain)}).json()
+            assert reply["ok"] is False and "/private is a system folder" in reply["reason"]
+    finally:
+        launch.sock.close()
+    ui = next(
+        action
+        for action in cli.build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)  # pyright: ignore[reportPrivateUsage]
+    ).choices["ui"]
+    flags = {flag for action in ui._actions for flag in action.option_strings}  # pyright: ignore[reportPrivateUsage]
+    assert flags == {"-h", "--help", "--port", "--no-browser", "--data-dir"}
+
+
+def test_nothing_reads_the_environment_to_relax_the_folder_rules() -> None:
+    import inspect
+    import re
+
+    from docs_index.gui import app, launch, paths, workspace
+
+    for module in (paths, workspace, app, launch):
+        source = inspect.getsource(module)
+        assert not re.search(r"os\.environ|getenv|environ\[|environ\.", source), module.__name__

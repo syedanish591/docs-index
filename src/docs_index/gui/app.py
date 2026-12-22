@@ -7,22 +7,35 @@ token never reaches a log) -> gatekeeper -> body size limit (64 KiB) -> FastAPI.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, Response
-from pydantic import SecretStr
+from fastapi import FastAPI, Request, Response
+from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.types import ASGIApp
 
 from docs_index import __version__
-from docs_index.gui.paths import tighten
+from docs_index.embeddings import Embedder
+from docs_index.gui.events import EventBus, stream
+from docs_index.gui.paths import PathPolicy, browse, tighten
 from docs_index.gui.registry import Registry
 from docs_index.gui.security import Gatekeeper, new_token
+from docs_index.gui.workspace import (
+    FolderBusy,
+    FolderError,
+    FolderNotFound,
+    Limits,
+    WorkspaceManager,
+)
 from docs_index.http_layer import BodySizeLimitMiddleware, RequestContextMiddleware
 from docs_index.observability import register_secret
 from docs_index.settings import Settings
+from docs_index.sync import SyncOptions
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +50,34 @@ class UiConfig:
     port: int
     token: str = field(default_factory=new_token, repr=False)
     settings: Settings | None = None  # tests pass one; otherwise the environment and .env files
+    # Everything below is for tests. None of it is reachable from the command line, the
+    # environment or a setting; `docs-index ui` builds a UiConfig with these left at their defaults.
+    home: Path | None = None
+    system_exempt: tuple[Path, ...] = ()  # folders skipping the "system folder" rule (macOS tmp)
+    limits: Limits | None = None
+    sync_options: SyncOptions | None = None
+    embedder_factory: Callable[[], Embedder] | None = None
+    needs_download: Callable[[], bool] | None = None
+    retry_seconds: float = 30.0
+
+
+class PathBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: Annotated[str, Field(max_length=4096)]
+
+
+class ConnectBody(PathBody):
+    name: Annotated[str, Field(max_length=200)] = ""
+    cloud_ack: bool = False
+
+
+class ChangeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    paused: bool | None = None
+
+
+FolderId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
 
 
 def _settings(config: UiConfig) -> Settings:
@@ -57,12 +98,27 @@ def create_app(config: UiConfig) -> ASGIApp:
             register_secret(key.get_secret_value())
     registry = Registry.open(config.data_dir / REGISTRY_FILE)
     tighten(config.data_dir)
+    bus = EventBus()
+    policy = PathPolicy(config.data_dir, config.home, config.system_exempt)
+    manager = WorkspaceManager(
+        config.data_dir,
+        registry,
+        bus,
+        policy,
+        embedder_factory=config.embedder_factory,
+        needs_download=config.needs_download,
+        limits=config.limits,
+        sync_options=config.sync_options,
+        retry_seconds=config.retry_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        manager.start()
         try:
             yield
         finally:
+            manager.stop()
             registry.close()
 
     api = FastAPI(
@@ -105,6 +161,76 @@ def create_app(config: UiConfig) -> ASGIApp:
                 "ollama": settings.ollama_model,
             },
         }
+
+    @api.exception_handler(FolderError)
+    def refused(_: Request, error: FolderError) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse({"error": "refused", "message": str(error)}, status_code=400)
+
+    @api.exception_handler(FolderNotFound)
+    def missing(_: Request, __: FolderNotFound) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse({"error": "not_found", "message": "No such folder."}, status_code=404)
+
+    @api.exception_handler(FolderBusy)
+    def busy(_: Request, error: FolderBusy) -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse({"error": "busy", "message": str(error)}, status_code=409)
+
+    @api.get("/api/folders")
+    def list_folders() -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        limits = config.limits or Limits()
+        return {
+            "folders": manager.items(),
+            "limits": {"folders": limits.max_folders, "files": limits.max_files},
+        }
+
+    @api.get("/api/browse")
+    def browse_folders(path: Annotated[str, Field(max_length=4096)] = "") -> JSONResponse:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return JSONResponse(browse(policy, path or None, manager.connected()))
+        except ValueError as error:
+            return JSONResponse({"error": "refused", "message": str(error)}, status_code=400)
+
+    @api.post("/api/folders/check")
+    def check_folder(body: PathBody) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        return manager.check(body.path)
+
+    @api.post("/api/folders", status_code=202)
+    def connect_folder(body: ConnectBody) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        return manager.add(body.path, body.name, body.cloud_ack)
+
+    @api.patch("/api/folders/{folder_id}")
+    def change_folder(folder_id: FolderId, body: ChangeBody) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        manager.item(folder_id)  # 404 before anything changes
+        if body.name is None and body.paused is None:
+            raise FolderError("Nothing to change: send a name or paused.")
+        result = manager.item(folder_id)
+        if body.name is not None:
+            result = manager.rename(folder_id, body.name)
+        if body.paused is True:
+            result = manager.pause(folder_id)
+        elif body.paused is False:
+            result = manager.resume(folder_id)
+        return result
+
+    @api.delete("/api/folders/{folder_id}", status_code=204)
+    def remove_folder(folder_id: FolderId) -> Response:  # pyright: ignore[reportUnusedFunction]
+        manager.remove(folder_id)
+        return Response(status_code=204)
+
+    @api.post("/api/folders/{folder_id}/reindex", status_code=202)
+    def reindex_folder(folder_id: FolderId) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        return manager.reindex(folder_id)
+
+    @api.get("/api/folders/{folder_id}/failed")
+    def failed_files(folder_id: FolderId) -> dict[str, object]:  # pyright: ignore[reportUnusedFunction]
+        return {"failed": manager.failed(folder_id)}
+
+    @api.get("/api/events")
+    async def events(request: Request) -> StreamingResponse:  # pyright: ignore[reportUnusedFunction]
+        return StreamingResponse(
+            stream(bus, request.is_disconnected),
+            media_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no"},
+        )
 
     guarded = Gatekeeper(
         BodySizeLimitMiddleware(api, MAX_BODY_BYTES), port=config.port, token=config.token

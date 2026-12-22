@@ -85,7 +85,7 @@ flowchart TB
 | Answers | `answer.py`, `llm.py` |
 | MCP | `mcp_server.py`, `service.py`, `http_layer.py` |
 | Demo | `demo/` (app, quota, runtime, handler, static page) |
-| Local GUI | `gui/` (gatekeeper, app, registry, launcher, static page; [ADR 0013](adr/0013-local-gui.md)) |
+| Local GUI | `gui/` (gatekeeper `security.py`, routes `app.py`, folder rules `paths.py`, `registry.py`, workspaces and status `workspace.py`, live updates `events.py`, `launch.py`, static page; [ADR 0013](adr/0013-local-gui.md)) |
 | Logging | `observability.py` |
 
 ## Deployment
