@@ -112,8 +112,9 @@ class Registry:
     # -- folders ---------------------------------------------------------------------------
 
     def folders(self) -> list[FolderRecord]:
+        """In the order they were connected (insertion order: timestamps tie within a second)."""
         with self._lock:
-            rows = self._db.execute(_SELECT + " ORDER BY created_at, id")
+            rows = self._db.execute(_SELECT + " ORDER BY rowid")
             return [_record(row) for row in rows.fetchall()]
 
     def folder(self, folder_id: str) -> FolderRecord | None:

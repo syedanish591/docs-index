@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -15,6 +17,16 @@ from docs_index.gui import launch as launch_module
 from docs_index.gui.paths import DataDirError, default_data_dir, ensure_data_dir
 from docs_index.gui.registry import SCHEMA_VERSION, Registry, RegistryError
 from tests.gui_support import make_client, sign_in
+
+
+@pytest.fixture(autouse=True)
+def keep_root_logging_as_it_was() -> Iterator[None]:
+    """``launch.run`` configures process-wide logging; do not leave that for other tests."""
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
 
 
 def test_page_and_assets_are_served_to_a_signed_in_browser(tmp_path: Path) -> None:

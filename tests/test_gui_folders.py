@@ -149,12 +149,16 @@ def test_reindex_rebuilds_from_the_embedding_cache(gui: Gui) -> None:
     folder_id = gui.connect_ready(gui.folder("notes", 5))["id"]
     embedded = len(gui.embedder.document_texts)
     old_db = gui.data / "indexes" / f"{folder_id}.db"
-    first_inode = old_db.stat().st_ino
+    marker = Store.open(old_db)  # something only the old index file can hold
+    marker.set_meta({"marker": "from the old index"})
+    marker.close()
     response = gui.client.post(f"/api/folders/{folder_id}/reindex", json={})
     assert response.status_code == 202 and response.json()["rebuilding"] is True
     item = gui.wait_status(folder_id, "watching")
     assert item["rebuilding"] is False and item["documents"] == 5
-    assert old_db.stat().st_ino != first_inode  # a new file, not a patched one
+    rebuilt = Store.open_readonly(old_db)
+    assert "marker" not in rebuilt.meta()  # a new index, not the old one patched
+    rebuilt.close()
     assert len(gui.embedder.document_texts) == embedded  # every vector came from the cache
     assert (gui.data / "indexes" / f"{folder_id}.cache.db").is_file()
 
