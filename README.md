@@ -1,31 +1,79 @@
 # docs-index
 
-A local-first RAG system: it indexes a folder of documents, keeps the index in sync as files
-change, and serves hybrid search with page-level citations over MCP.
+[![CI](https://github.com/syedanish591/docs-index/actions/workflows/ci.yml/badge.svg)](https://github.com/syedanish591/docs-index/actions/workflows/ci.yml)
+[![Security](https://github.com/syedanish591/docs-index/actions/workflows/security.yml/badge.svg)](https://github.com/syedanish591/docs-index/actions/workflows/security.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Status: milestone 9 (public demo on AWS Lambda). See `docs/adr/` for the design decisions and
-`PROGRESS.md` for where the project stands.
+**Ask questions about a folder of documents and get answers whose every citation shows the exact
+quote it rests on, checked against the source, or the plain statement "Not found in the
+documents."** A local-first RAG system: it indexes a folder (Markdown, text, PDF, DOCX, XLSX),
+keeps the index in sync as files change, and serves hybrid search with page-level citations over
+[MCP](https://modelcontextprotocol.io) and as a small web page.
 
-**Live demo:** https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/ (see
-[Public demo](#public-demo-on-aws-lambda)). It answers questions about the FastAPI docs and shows,
-for every answer, the exact quote behind each citation.
+**Live demo: https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/** (the FastAPI
+documentation; example questions are free, new questions are limited per visitor).
 
-## Development
+![The demo answering a question, opening a citation and refusing an off-topic one](docs/media/demo.gif)
+
+## Why it is different
+
+- **Citations you can check.** The model proposes quotes; the code verifies each one verbatim
+  against the chunk it names and drops any that is not there. An answer left with no verified quote
+  becomes "Not found". The model never decides what a citation points at.
+- **Honest about what it measured.** Every claim below comes from `eval/results.md`, a fixed
+  question set with machine-verified answers, a held-out set that was not tuned against, and a list
+  of what still fails ([docs/limitations.md](docs/limitations.md)).
+- **Small and safe by default.** One SQLite file (FTS5 and vectors), one in-process embedding model,
+  no LangChain or LlamaIndex, a read-only MCP server, documents treated as untrusted data
+  ([threat model](docs/security.md)).
+- **Runs for $0.** The public demo fits AWS Lambda's always-free allowances and has limits and a
+  circuit breaker so visitors cannot run up a bill ([cost table](#expected-monthly-cost)).
+
+## Results
+
+FastAPI docs 0.168.0 (155 documents indexed, 2,530 chunks), 41 development questions (33 answerable, 8
+unanswerable, 16 needing two documents); 10 further questions were held out and scored once per
+milestone, not tuned against. Full tables, ablations and the failure list: [eval/results.md](eval/results.md).
+
+| | Result |
+|---|---|
+| Right file in the top 5 | 94% (31 of 33); held-out 8 of 8 |
+| Right section in the top 5 | 88% (29 of 33) |
+| Two-document questions, both right sections found | **44% (7 of 16)**: the weak spot |
+| Answerable questions wrongly refused | 6% (2 of 33) |
+| Out-of-scope questions correctly refused | 88% (7 of 8); the miss is q45, see [limitations](docs/limitations.md) |
+| Citations pointing at something the model was not shown | 0 of 48 |
+| Search latency (local, median / p95) | 30 / 58 ms |
+| Live answer, demo (median) | 1 to 7 s, almost all of it the LLM provider |
+
+## How it works
+
+```mermaid
+flowchart LR
+    D[Documents] --> I[Parse, chunk, embed<br/>SQLite: text + FTS5 + vectors]
+    I --> S[Hybrid search<br/>keyword + vector, fused]
+    S --> A[LLM writes an answer from quoted chunks<br/>code verifies every quote]
+    A --> M[MCP server<br/>Claude Desktop / Code]
+    A --> W[Web demo<br/>AWS Lambda]
+```
+
+The full diagram, trust boundaries and a module map are in [docs/architecture.md](docs/architecture.md);
+each design choice has an [ADR](docs/adr/) with the alternatives that lost.
+
+## Quickstart
 
 ```
-make install   # uv sync
-make test      # pytest with coverage gate
-make check     # ruff, pyright, pytest
-make eval      # verify questions, score retrieval and answers, write eval/results.md
-```
-
-Requires [uv](https://docs.astral.sh/uv/). Python 3.12 is installed automatically.
-
-## Ask a question
-
-```
+make install   # uv sync (needs uv; Python 3.12 is installed for you)
 cp .env.example .env              # add a free Gemini and/or Groq key; Ollama needs none
 make index                        # index corpus/ into .docs-index/index.db
+make app                          # the chat page on http://localhost:8080
+make check                        # ruff, pyright, pytest (coverage gate 85%)
+make eval                         # score retrieval and answers, write eval/results.md
+```
+
+## Ask a question from the command line
+
+```
 uv run docs-index ask "Which hashing algorithm do the docs recommend for storing passwords?"
 ```
 
@@ -189,6 +237,46 @@ Measured on the deployed function (ap-south-1, arm64, 1536 MB, 2026-12-16):
 | Warm, new question | 1 to 7 s: retrieval 20 to 100 ms, the rest is the LLM provider |
 | Cold start at 1024 / 768 MB | 4.9 s / 6.2 s billed (more memory buys CPU for the model load only) |
 
+
+## Security
+
+Prompt injection is contained by structure (quoted data, verified quotes, no tools, flagged results)
+rather than by detection; inputs have limits; secrets stay out of logs; CI scans for secrets with a
+checksum-pinned gitleaks and audits dependencies. The live injection test (7 poisoned documents) was
+run against three models: 0 attacks followed. Details, the public-URL threat model and the accepted
+advisory are in [docs/security.md](docs/security.md).
+
+## Limitations
+
+The list is in [docs/limitations.md](docs/limitations.md). The ones to know first: quote
+verification proves a quote exists, not that it supports the claim (q45); two-document questions
+find the right sections only 44% of the time; an edit that keeps size and modification time is not
+noticed; the escalation retry and the quote check have not yet been seen firing on real data; and
+under injection a provider's JSON failures can push traffic to the next provider.
+
+## What I'd do next
+
+1. **Check support, not only presence.** A second pass (an entailment model or a stricter prompt)
+   asking whether each quote supports the sentence it is attached to; q45 is the regression test.
+2. **Fix section-level recall for multi-document questions** (0.438): retrieve per sub-question and
+   rank sections, not chunks, then measure it on a larger set.
+3. **A bigger, more varied evaluation:** a second corpus, questions written by someone else, and
+   adversarial cases where the quote check and the escalation retry must fire.
+4. **Optional paranoid sync mode** that hashes every file on every scan.
+5. **Sandbox the parsers** in a subprocess with resource limits.
+6. **Demo:** streaming answers, and a container image if the corpus outgrows Lambda's 250 MiB.
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | the map: diagram, trust boundaries, modules |
+| [docs/adr/](docs/adr/) | 12 decision records |
+| [docs/limitations.md](docs/limitations.md) | what is not solved |
+| [docs/security.md](docs/security.md) | threat model, checklist, live injection results |
+| [docs/deploy-aws.md](docs/deploy-aws.md) | deploying the demo |
+| [docs/writeup.md](docs/writeup.md) | the write-up |
+| [PROGRESS.md](PROGRESS.md) | status and session log |
 
 ## Licence
 
