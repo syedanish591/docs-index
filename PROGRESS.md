@@ -3,20 +3,21 @@
 Read this first at the start of every session. Rules for keeping it current are in CLAUDE.md
 ("Progress tracking"). Dates are the local dates in `git log`.
 
-Last updated: 2026-12-16
+Last updated: 2026-12-22
 
 ## Current status
 
-- **Milestone:** 9 (public demo on AWS Lambda) is **deployed** (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/, stacks
+- **Milestone:** 9 (public demo on AWS Lambda) is **merged (PR #15) and deployed by GitHub Actions** (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/, stacks
   `docs-index-demo-bootstrap` and `docs-index-demo`, both created by hand with the owner's IAM user) and the PR is open. Done and tested locally: numpy vector snapshot (no sqlite-vec needed), FastAPI
   app and chat page, DynamoDB limits and cache, prepared examples, 211 MiB arm64 zip (limit 250, 30 MiB margin enforced),
   SAM template, bootstrap stack (OIDC role, bucket, budget), deploy and smoke workflows, ADR 0012,
   security section, README. Run in the Lambda emulator: cold start 0.7 s, warm 3 to 7 ms for examples
   and cache hits, 1.5 to 2.7 s for live questions.
-- **Next concrete step:** the owner confirms the SNS email subscription (sent 2026-12-15 20:19 UTC by the
-  `docs-index-demo` stack), sets the GitHub variables and secret in `docs/deploy-aws.md` step 3, merges the PR; then
-  the first OIDC deploy from `main` must be watched (its IAM policy is untested). After it works:
-  **deactivate the access keys of IAM user `project-admin`** (reminder promised to the owner).
+- **Next concrete step:** PR `m9-oidc-subject` (bootstrap trust uses GitHub's immutable subject; AWS side already
+  updated by hand) to merge. Then **deactivate the access keys of IAM user `project-admin`** (promised reminder;
+  the OIDC deploy works). Open: the Security workflow fails on main because `pip-audit` flags pillow 13.0.0
+  (CVE-2026-137940, no fixed version); Pillow is a fastembed dependency and is a stub in the Lambda package. Owner to decide:
+  ignore with a documented reason, or wait for a fix.
 - **Owner decisions needed:** (1) DynamoDB is provisioned 5/5, not on-demand (on-demand has no free
   tier; ADR 0012). (2) Streamlit removed: the FastAPI chat page is the UI (`make app`). (3) CLAUDE.md's Deployment line was changed from Cloud Run to Lambda.
 - **Blockers:** none. Account concurrency limit is 10, so no reserved concurrency (ADR 0012); no quota request made.
@@ -34,7 +35,7 @@ Last updated: 2026-12-16
 | 6 | Folder sync | done | [#10](https://github.com/syedanish591/docs-index/pull/10) | 2026-12-13 |
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
-| 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | in review, not deployed | PR open | 2026-12-16 |
+| 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15) | 2026-12-16 |
 | 10 | Polish | not started | | |
 
 ## Latest evaluation
@@ -120,6 +121,9 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Security limits and the live injection results are in docs/security.md (14 known limitations): model compliance is not guaranteed, rate limit is per process, parsers run in-process.
 
 ## Session log (newest first)
+
+### 2026-12-22: milestone 9 merged, first OIDC deploy
+- Set GitHub variables and secret from the stack outputs, merged #15. First deploy failed: GitHub issues immutable OIDC subjects for this repo, so the trust condition never matched; fixed in bootstrap.yaml and the stack, reran: deploy (UPDATE_COMPLETE) and smoke test passed from `main`. No IAM policy gaps found.
 
 ### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
 - Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
