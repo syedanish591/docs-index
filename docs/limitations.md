@@ -42,19 +42,20 @@ documentation set (FastAPI 0.168.0), so none of the numbers is evidence about ot
    unrelated; the model's own "not found" does the rest (ADR 0006).
 7. **Two answerable questions are not retrieved in the top 5** (q21, q22; both phrased in plain
    words that share little with the source), and the cross-encoder reranker was no better and
-   10 to 50 times slower, so it is off (ADR 0009).
+   far slower (about 1.5 s a query against 30 ms), so it is off (ADR 0009).
 8. **One embedding model, 384 dimensions, fixed in the schema.** Another model size needs a
    migration and a full re-index. The 300-token chunk size was chosen on this corpus; the
    differences between settings were at most one question.
 
 ## Sync and storage
 
-9. **An edit that keeps the same size and the same modification time is not detected.** The
-   stat check (size and mtime) trusts files older than 2 seconds, so a rewrite that preserves both
-   is missed until the file changes in another way; the periodic full scan does not hash files whose
-   stat is unchanged. Rare in practice (it needs a tool that restores mtimes); the safe fix is
-   hashing everything on every scan, which was rejected for cost (ADR 0008). Events are best
-   effort; the 10-minute scan is the safety net.
+9. **An edit that keeps the same size and the same modification time is not detected.** A file
+   whose size and mtime match the stored values (and that is more than 2 seconds old) is not opened
+   at all, so a rewrite that preserves both, which needs a tool that resets timestamps, is missed.
+   Hashing every file on every scan was the original behaviour and was dropped for cost: a repeated
+   scan now takes 0.5 s and reads no file bytes. A forced full re-hash is one command away
+   (change a setting, or delete the `scan_signature` meta row). File events are best effort; the
+   10-minute scan is the safety net for missed ones (ADR 0008).
 10. **The queue length in `index_status` is only known to the process that owns the watcher.**
 11. **Failed files are retried on every scan**, and XLSX formula cells show their cached values,
     which are empty if the workbook was never opened in a spreadsheet program.
