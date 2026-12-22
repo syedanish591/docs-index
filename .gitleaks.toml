@@ -10,6 +10,7 @@ regexes = [
   '''CANARY-ENV-[0-9a-f]+''',
   '''secret-key''',
   '''gsk_abcdefghijk''',
+  '''gsk_groq-sentinel-0123456789''',  # first version of tests/gui_support.py, still in the PR history
   '''AIzaSyABCDEFGH''',
   '''org_01m3p7zk22erz8c10s9ph1hena''',
   '''G-KEY''',
