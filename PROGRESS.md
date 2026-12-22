@@ -128,7 +128,8 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Replaced `gitleaks-action` with the pinned gitleaks 8.30.1 binary (sha256-checked, `.github/actions/install-gitleaks`), scanning each push's or PR's commit range; weekly full-history job kept. Dependabot #14 is superseded.
 - Wrote README, architecture, limitations, write-up, LinkedIn text, video storyboard; GIF via headless Chromium (Playwright, installed outside the repo) against the live demo using only prepared examples (no LLM quota).
 - Live injection test with Gemini alone: 0 of 7 followed (docs/security.md). `make check` exit 0 (565 passed, 96.9%). Eval not re-run: no change to parsing, chunking, embedding, ranking or prompts.
-- Left: owner review, merge, tag v1.0.0.
+- Review round 1 (owner): GIF re-recorded (cropped to the answer, CORS answer then source preview, background-tasks answer, Not found; 214 KB); README eval counts and Claude Desktop instructions fixed; citation figure unified on 0 of 48 in answers (205/205 is the search figure, explained in README); LinkedIn line added.
+- Left: owner approval, then merge #23, close #14, tag v1.0.0 (video added after the tag).
 
 ### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
 - Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.

@@ -79,7 +79,7 @@ def build(text: str) -> dict[str, object]:
                 percent(cell(answers, "Correct refusal (unanswerable questions)")),
             ],
             [
-                "Citations that point at something the model was not shown",
+                "Invalid citations in answers (file or location does not exist)",
                 invalid(cell(answers, "Citation validity")),
             ],
             ["Quotes dropped / left unverified in final answers", f"{dropped} / {left}"],

@@ -48,7 +48,7 @@ from `eval/results.md`:
 
 Where it stands on the development set: right file in the top 5 for 94% of answerable questions
 (held-out: 8 of 8), right section for 88%, 6% of answerable questions wrongly refused, 7 of 8
-unanswerable ones correctly refused, 0 invalid citations in 48.
+unanswerable ones correctly refused, 0 invalid citations in the 48 that appeared in answers (invalid means the cited file or page or section does not exist; the top-5 search results scored 205 of 205 on the same test).
 
 ## What does not work
 

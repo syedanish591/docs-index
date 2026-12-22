@@ -42,9 +42,14 @@ milestone, not tuned against. Full tables, ablations and the failure list: [eval
 | Two-document questions, both right sections found | **44% (7 of 16)**: the weak spot |
 | Answerable questions wrongly refused | 6% (2 of 33) |
 | Out-of-scope questions correctly refused | 88% (7 of 8); the miss is q45, see [limitations](docs/limitations.md) |
-| Citations pointing at something the model was not shown | 0 of 48 |
+| Invalid citations in answers (file or location does not exist) | 0 of 48 |
 | Search latency (local, median / p95) | 30 / 58 ms |
 | Live answer, demo (median) | 1 to 7 s, almost all of it the LLM provider |
+
+> **Citation figures.** `eval/results.md` has two counts of the same strict test (the cited file
+> exists and the cited page or section resolves inside it). **205/205** is for *search*: the top 5
+> hits of each of the 41 questions. **48/48** is for *answers*: the citations in the 41 answers the
+> model gave. This page, the write-up and the demo's About panel quote the answer figure, 48.
 
 ## How it works
 
@@ -104,8 +109,11 @@ paths cannot leave the indexed folder, and everything taken from a document is m
 `make index`, start `claude` in the repository, approve the `docs-index` server when asked, and
 ask about the documents. `claude mcp list` shows its state.
 
-**Claude Desktop.** Run `make index` once, then open Settings > Developer > Edit Config (the file
-is `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS) and add:
+**Claude Desktop.** Run `make index` once, then edit
+`~/Library/Application Support/Claude/claude_desktop_config.json` directly (macOS; the app's
+settings no longer open it for you). Back the file up first, and use a plain-text editor, because
+TextEdit can insert curly quotes that break the JSON. Create the file if it does not exist, or add
+the `docs-index` entry to an existing `mcpServers` object:
 
 ```json
 {
@@ -114,7 +122,7 @@ is `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS) a
       "command": "/opt/homebrew/bin/uv",
       "args": [
         "run", "--quiet",
-        "--directory", "/Users/syeddanish/Projects/docs-index",
+        "--directory", "/absolute/path/to/docs-index",
         "docs-index", "serve", "--db", ".docs-index/index.db"
       ]
     }
@@ -123,8 +131,8 @@ is `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS) a
 ```
 
 Quit and reopen Claude Desktop; the tools appear under the connectors menu. The full path to `uv`
-(`which uv`) is needed because the app does not use your shell's `PATH`; `--directory` makes the
-relative index and model paths resolve against this repository. The first search loads the
+(`which uv`) is needed because the app does not use your shell's `PATH`; `--directory` (replace the placeholder with the
+full path of your clone) makes the relative index and model paths resolve against this repository. The first search loads the
 embedding model, which takes a few seconds (and a one-off download if `.docs-index/models` is
 empty).
 
@@ -165,8 +173,8 @@ in a row.
 `corpus/` holds the English FastAPI docs (150 Markdown pages, MIT licence) plus five PDF and DOCX
 documents generated from other pages. Sources and licences are in `corpus/SOURCES.md`.
 
-`eval/questions.jsonl` has 51 questions (10 unanswerable, 10 needing two documents, 10 held out
-for a final check). `eval/verify_questions.py` checks every quoted answer against the corpus, and
+`eval/questions.jsonl` has 51 questions: 41 for development (33 answerable, 8 unanswerable, 16 of
+them needing two documents) and 10 held out for a final check. `eval/verify_questions.py` checks every quoted answer against the corpus, and
 `eval/run.py` scores any `(query, k) -> SearchResult` function. Current numbers, including a
 keyword baseline, answer quality and refusal, are in `eval/results.md`; held-out scores are
 appended to `eval/results-heldout.md` and never overwritten. `eval/answers.py` calls real LLMs

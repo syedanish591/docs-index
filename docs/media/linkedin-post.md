@@ -8,6 +8,8 @@ What doesn't work, which I'd rather you read here than find yourself: two-docume
 
 The public demo runs on AWS Lambda for $0, with per-visitor limits and a circuit breaker.
 
+Built with Claude Code as a pair programmer.
+
 Demo: https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/
 Code and write-up: https://github.com/syedanish591/docs-index
 
