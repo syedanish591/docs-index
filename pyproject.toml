@@ -23,7 +23,19 @@ dependencies = [
 docs-index = "docs_index.cli:main"
 
 [dependency-groups]
+# What the AWS Lambda demo needs at run time, and nothing else (no PDF/DOCX parsers, watcher or MCP
+# SDK): `scripts/build_lambda.sh` installs exactly this group, pinned by uv.lock (ADR 0012).
+lambda = [
+    "fastapi>=0.115",
+    "fastembed>=0.9.1",
+    "httpx>=0.29.0",
+    "mangum>=0.19",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlite-vec>=0.1.9",
+]
 dev = [
+    {include-group = "lambda"},
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.8",

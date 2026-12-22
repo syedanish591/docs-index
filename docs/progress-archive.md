@@ -2,6 +2,21 @@
 
 Older session-log entries moved out of PROGRESS.md (newest first).
 
+### 2026-12-13: eval change (branch eval-bg-question)
+- Added dev question q52 ("How do I run code after returning a response?", background-tasks) after a manual Claude Desktop test ranked the page 4th or lower; removed easy lookup q04 to keep 51 questions and the other counts. q52 misses the top 5 (hit@5 0.909, 30/33) and the answer has no key fact (coverage 0.758): a case for hybrid search in M7. Details in the eval changelog.
+
+### 2026-12-13: milestone 4, answers with citations (m4-answers)
+- Squash-merged PR #6; local main had diverged only by a commit already inside the squash, reset to origin.
+- Fixed eval: held-out to `results-heldout.md`, location-level metric (24/32 vs 30/32 file-level).
+- Added settings, `llm.py` (one httpx client, retries, throttle, fallback, cache), `answer.py`, `docs-index ask`, `eval/answers.py`, `eval/facts.py`, `eval/tune_threshold.py`, nightly workflow, ADR 0006.
+- Real runs found: Gemini 2.5 flash retired for new users, Groq TPM limit, error bodies leaking an org id (now scrubbed), empty key counted as set, duplicate source lines (merged).
+- Left: PR review and merge, then M5.
+
+### 2026-12-13: milestone 3, semantic search (m3-search)
+- Added Embedder + fastembed, embedding cache, migration 3 (vec0), `search()`, `docs-index search`, CI model cache, fake-embedder tests plus one slow real-model test.
+- Compared 3 models then 3 chunk settings on dev only; chose bge-small-en-v1.5 at 300 tokens (hit@5 0.844 to 0.938, MRR 0.773 to 0.876). Held-out scored once: hit@5 8/8.
+- Left: PR review and merge, then M4.
+
 ### 2026-12-13: milestone 2 follow-up (m2-code-includes)
 - Merged PR #4 after adding `.docsindexignore` and default ignores (`SOURCES.md`, `LICENSE*`, hidden files).
 - Fetched the 305 included code files, inlined them (with `ln[...]` ranges), made chunk sizes configurable and merged small chunks; schema migration 2 adds `inputs_sha256`.

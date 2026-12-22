@@ -14,6 +14,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import sqlite_vec  # pyright: ignore[reportMissingTypeStubs]
 
@@ -25,6 +26,9 @@ from docs_index.models import (
     Status,
     make_chunk_id,
 )
+
+if TYPE_CHECKING:
+    from docs_index.snapshot import VectorSnapshot
 
 VECTOR_DIM = 384
 # Keyword index tokenizer: Porter stemming over unicode61 (chosen by eval, ADR 0009).
@@ -132,6 +136,7 @@ class Neighbour:
 class Store:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._db = connection
+        self._vectors: VectorSnapshot | None = None  # set by open_snapshot
 
     @classmethod
     def open(cls, path: Path | str) -> Store:
@@ -168,6 +173,34 @@ class Store:
                 raise SchemaMismatch(
                     f"the index has schema v{store.version}, this program needs "
                     f"v{len(MIGRATIONS)}; run `docs-index index` to upgrade it"
+                )
+        except BaseException:
+            connection.close()
+            raise
+        return store
+
+    @classmethod
+    def open_snapshot(cls, path: Path | str, vectors: VectorSnapshot) -> Store:
+        """Open a demo index that cannot be written or extended, with vectors held in memory.
+
+        For hosts whose SQLite cannot load extensions (AWS Lambda). The file must be a copy made
+        by ``scripts/build_demo_assets.py``: no ``vec0`` table, rollback journal, never modified.
+        ``immutable=1`` lets SQLite skip locking, so the file can sit on a read-only file system.
+        """
+        file = Path(path)
+        if not file.is_file():
+            raise FileNotFoundError(f"no index at {file}")
+        connection = sqlite3.connect(
+            f"{file.resolve().as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False
+        )  # read-only and never changing, so threads may share it (SQLite is built serialized)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA query_only = ON")
+            store = cls(connection)
+            store._vectors = vectors
+            if store.version != len(MIGRATIONS):
+                raise SchemaMismatch(
+                    f"the index has schema v{store.version}, this program needs v{len(MIGRATIONS)}"
                 )
         except BaseException:
             connection.close()
@@ -361,6 +394,47 @@ class Store:
         rows = self._db.execute(query + " ORDER BY d.path, c.ordinal", params).fetchall()
         return [_chunk(row) for row in rows]
 
+    def chunk(self, chunk_id: str) -> Chunk | None:
+        """One chunk by id, or None."""
+        row = self._db.execute(
+            "SELECT c.*, d.path AS document_path FROM chunks c"
+            " JOIN documents d ON d.id = c.document_id WHERE c.id = ?",
+            (chunk_id,),
+        ).fetchone()
+        return _chunk(row) if row is not None else None
+
+    def vector_rows(self, model: str) -> list[tuple[str, bytes]]:
+        """Raw ``(chunk id, float32 bytes)`` of every vector of ``model``, to export a snapshot."""
+        rows = self._db.execute(
+            "SELECT chunk_id, embedding FROM chunk_vectors WHERE model = ?", (model,)
+        ).fetchall()
+        return [(str(r[0]), bytes(r[1])) for r in rows]
+
+    def copy_without_vectors(self, target: Path) -> None:
+        """Write a self-contained copy of this index to ``target`` with no ``vec0`` table.
+
+        Needs the sqlite-vec extension (this connection has it). The copy uses a rollback
+        journal and can be opened by ``open_snapshot``.
+        """
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._db.execute("VACUUM INTO ?", (str(target),))
+        copy = sqlite3.connect(target)
+        try:
+            copy.enable_load_extension(True)
+            sqlite_vec.load(copy)
+            copy.enable_load_extension(False)
+            copy.execute("DROP TABLE chunk_vectors")
+            copy.commit()
+            copy.execute("VACUUM")
+            copy.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            copy.close()
+
+    def citation_of(self, chunk_id: str) -> str | None:
+        """The location string stored for a chunk (heading path, page N, ...)."""
+        row = self._db.execute("SELECT citation FROM chunks WHERE id = ?", (chunk_id,)).fetchone()
+        return str(row[0]) if row is not None else None
+
     def meta(self) -> dict[str, str]:
         return {str(k): str(v) for k, v in self._db.execute("SELECT key, value FROM meta")}
 
@@ -381,6 +455,8 @@ class Store:
 
     def vector_models(self) -> dict[str, int]:
         """Model name -> number of stored vectors."""
+        if self._vectors is not None:
+            return {self._vectors.model: len(self._vectors)}
         rows = self._db.execute("SELECT model, count(*) FROM chunk_vectors GROUP BY model")
         return {str(model): int(count) for model, count in rows.fetchall()}
 
@@ -391,6 +467,8 @@ class Store:
 
         Filters are applied before ranking, so a filtered search still returns up to ``k`` hits.
         """
+        if self._vectors is not None:
+            return self._nearest_in_memory(self._vectors, query, model, k, filters)
         sql = (
             "SELECT c.*, d.path AS document_path, v.distance FROM chunk_vectors v"
             " JOIN chunks c ON c.id = v.chunk_id JOIN documents d ON d.id = c.document_id"
@@ -407,6 +485,40 @@ class Store:
         rows = self._db.execute(sql + " ORDER BY v.distance", params).fetchall()
         return [
             Neighbour(_chunk(row), str(row["citation"]), float(row["distance"])) for row in rows
+        ]
+
+    def _nearest_in_memory(
+        self,
+        vectors: VectorSnapshot,
+        query: Sequence[float],
+        model: str,
+        k: int,
+        filters: Filters | None,
+    ) -> list[Neighbour]:
+        if model != vectors.model:
+            return []
+        allowed: set[str] | None = None
+        condition = _filter_condition(filters)
+        if condition is not None:
+            allowed_sql = (
+                "SELECT c2.id FROM chunks c2"  # noqa: S608 (only constants and "?" marks are interpolated)
+                f" JOIN documents d2 ON d2.id = c2.document_id WHERE {condition[0]}"
+            )
+            allowed = {str(r[0]) for r in self._db.execute(allowed_sql, condition[1])}
+        best = vectors.nearest(query, k, allowed)
+        if not best:
+            return []
+        marks = ",".join("?" * len(best))
+        rows = self._db.execute(
+            "SELECT c.*, d.path AS document_path FROM chunks c"  # noqa: S608 (only constants and "?" marks are interpolated)
+            f" JOIN documents d ON d.id = c.document_id WHERE c.id IN ({marks})",
+            [chunk_id for chunk_id, _ in best],
+        ).fetchall()
+        by_id = {str(row["id"]): row for row in rows}
+        return [
+            Neighbour(_chunk(by_id[i]), str(by_id[i]["citation"]), distance)
+            for i, distance in best
+            if i in by_id
         ]
 
     def keyword(self, match: str, limit: int, filters: Filters | None = None) -> list[KeywordMatch]:
@@ -438,6 +550,10 @@ class Store:
         """Cosine similarity between ``query`` and the stored vectors of the given chunks."""
         if not chunk_ids:
             return {}
+        if self._vectors is not None:
+            return (
+                self._vectors.similarities(query, chunk_ids) if model == self._vectors.model else {}
+            )
         marks = ",".join("?" * len(chunk_ids))
         rows = self._db.execute(
             "SELECT chunk_id, 1.0 - vec_distance_cosine(embedding, ?) FROM chunk_vectors"  # noqa: S608 (only constants and "?" marks are interpolated)

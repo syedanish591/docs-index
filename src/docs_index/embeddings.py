@@ -57,11 +57,22 @@ def embedding_text(chunk: Chunk) -> str:
 class FastEmbedder:
     """fastembed (ONNX, CPU). The model is downloaded on first use into ``cache_dir``."""
 
-    def __init__(self, model: str = DEFAULT_MODEL, cache_dir: Path = DEFAULT_MODEL_DIR) -> None:
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        cache_dir: Path = DEFAULT_MODEL_DIR,
+        model_path: Path | None = None,
+    ) -> None:
+        """``model_path``: a folder that already holds the model's files (the Lambda package);
+        nothing is downloaded and nothing is written next to them."""
         from fastembed import TextEmbedding
 
         self._name = model
-        self._model: Any = TextEmbedding(model_name=model, cache_dir=str(cache_dir))
+        self._model: Any = (
+            TextEmbedding(model_name=model, specific_model_path=str(model_path))
+            if model_path is not None
+            else TextEmbedding(model_name=model, cache_dir=str(cache_dir))
+        )
         self._dim = int(self._model.embedding_size)
         self._prefix = QUERY_PREFIXES.get(model, "")
 

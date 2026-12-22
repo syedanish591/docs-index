@@ -22,11 +22,14 @@ Full rationale lives in two docs (the owner can share them):
 - MCP: official MCP Python SDK (FastMCP). Tools: search_documents, read_page, list_documents,
   get_outline, index_status. stdio for Claude Desktop; Streamable HTTP with a bearer token in the container.
   Read-only: no tool may write, delete, run commands or fetch URLs.
-- UI: Streamlit chat page with clickable citations and an index-status panel.
+- UI: one plain HTML/CSS/JS chat page served by FastAPI (`src/docs_index/demo/`) with clickable
+  citations, verified quotes and source preview; the same page runs locally (`make app`) and on
+  Lambda. Streamlit was dropped on 2026-12-16 (ADR 0012).
 - No LangChain or LlamaIndex. Keep the core small and readable.
 - Demo corpus: documentation of one or two open-source projects with a redistributable docs licence,
   pinned to a version, plus a few pages converted to PDF and DOCX. Sources and licences in corpus/SOURCES.md.
-- Deployment: one Docker image on Google Cloud Run. CI builds the index and bakes it into the image,
+- Deployment: AWS Lambda (arm64 zip, function URL, SAM), changed from Cloud Run by the owner on
+  2026-12-16, see docs/adr/0012-aws-lambda-demo.md. CI builds the index and bakes it into the package,
   opened read-only. Live folder sync is shown locally and in a video, off in the hosted demo.
 
 ## Commands
@@ -35,10 +38,10 @@ Full rationale lives in two docs (the owner can share them):
 make install   # uv sync
 make index     # uv run docs-index index corpus/
 make serve     # MCP server (stdio)
-make app       # Streamlit UI
+make app       # chat UI on http://localhost:8080 (uvicorn)
 make test      # pytest
 make eval      # retrieval + answer evaluation, writes eval/results.md
-make docker    # build and run the image locally
+make demo-package  # build the Lambda zip (needs Docker)
 ```
 
 ## How to work
