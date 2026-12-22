@@ -1,11 +1,33 @@
 {
-  "caption": "Measured on 41 development questions, FastAPI docs 0.168.0 (eval/results.md)",
+  "caption": "Measured on 41 development questions (33 answerable), FastAPI docs 0.168.0 (eval/results.md)",
   "rows": [
-    ["Right file in the top 5 results", "94% (31 of 33 answerable)"],
-    ["Right section in the top 5 results", "88%"],
-    ["Answers wrongly refused (false refusal)", "6% (2 of 33)"],
-    ["Questions outside the docs correctly refused", "88% (7 of 8)"],
-    ["Citations that point at something the model was not shown", "0"],
-    ["Quotes that are not verbatim in the source (after checking)", "0"]
+    [
+      "Right file in the top 5 results",
+      "94% (31 of 33)"
+    ],
+    [
+      "Right section in the top 5 results",
+      "88% (29 of 33)"
+    ],
+    [
+      "Questions needing two documents: both right sections found",
+      "44% (7 of 16)"
+    ],
+    [
+      "Answerable questions wrongly refused",
+      "6% (2 of 33)"
+    ],
+    [
+      "Questions outside the docs correctly refused",
+      "88% (7 of 8)"
+    ],
+    [
+      "Invalid citations in answers (file or location does not exist)",
+      "0 of 48"
+    ],
+    [
+      "Quotes dropped / left unverified in final answers",
+      "0 / 0"
+    ]
   ]
 }
