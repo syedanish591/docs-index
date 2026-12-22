@@ -15,8 +15,8 @@ from docs_index.settings import Settings
 PORT = 8790
 BASE = f"http://127.0.0.1:{PORT}"
 TOKEN = "t" * 43
-GEMINI_KEY = "AIzaSyD-gemini-sentinel-0123456789"
-GROQ_KEY = "gsk_groq-sentinel-0123456789"
+GEMINI_KEY = "AIzaSyABCDEFGH-gemini-sentinel-0123456789"
+GROQ_KEY = "gsk_abcdefghijk-groq-sentinel-0123456789"
 
 
 def make_settings() -> Settings:
