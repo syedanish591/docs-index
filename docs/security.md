@@ -98,6 +98,31 @@ global cap; the global cap means a determined visitor can spend the whole day's 
 (examples keep working); the breaker needs a manual reset; the model's answer to a new question is
 only as good as the evaluation numbers in the About panel.
 
+## Accepted dependency advisories
+
+`pip-audit` runs with `--strict`; the only advisory it is told to ignore is listed here with the
+reasoning, so the ignore is a reviewed decision, not a way to get green.
+
+| Advisory | Package | Reviewed | Review again by |
+|---|---|---|---|
+| CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 | pillow 13.0.0 (no fixed version yet) | 2026-12-22 | **2027-01-31** |
+
+*What it is:* `PIL.ImageMath` integer divide and modulo do not guard `INT32_MIN / -1`, which traps
+(SIGFPE) and crashes the process. It needs a mode-`I` image (e.g. from a crafted TIFF) **and** an
+application that runs an ImageMath divide or modulo with a `-1` operand on it. Impact: a crash, no
+code execution or data exposure (CWE-190, moderate).
+
+*Why it cannot be reached here:* nothing in this repository imports Pillow, and nothing imported by
+our code paths calls `ImageMath` (searched `src/`, fastembed, pypdf, python-docx, openpyxl,
+onnxruntime and huggingface_hub: no use; Pillow itself does not call it internally). fastembed
+imports Pillow only for its image models, which are not used (text embedding goes tokenizer to ONNX
+to vectors). pypdf's use is text extraction (`page.extract_text()`), not image decoding. In the Lambda
+package Pillow is replaced by a stub (ADR 0012), so the deployed demo does not contain it at all.
+
+*Removing the ignore:* tracked in [issue #20](https://github.com/syedanish591/docs-index/issues/20). Delete `--ignore-vuln CVE-2026-137940` from
+`.github/workflows/security.yml` and the `Makefile` once `uv lock --upgrade-package pillow` resolves
+to a fixed release, and remove this section.
+
 ## Checklist (milestone 8)
 
 | Item | Status | Where |
