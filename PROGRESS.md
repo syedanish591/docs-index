@@ -7,17 +7,13 @@ Last updated: 2026-12-22
 
 ## Current status
 
-- **Milestone:** 10 (portfolio polish) is **in review**: branch `m10-polish`, PR open, **not merged, v1.0.0 not tagged**.
-  Owner reviews the README, `docs/media/demo.gif` and `docs/writeup.md` first. Milestone 9 stays done and live
+- **Milestone:** 10 (portfolio polish) is **done** except the owner's QuickTime video: PR [#23](https://github.com/syedanish591/docs-index/pull/23)
+  merged 2026-12-23, tag `v1.0.0` and GitHub release on the merge commit. Milestone 9 stays live
   (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/; 211 MiB package, cold 3.8 s billed, warm 3 ms).
-- **Done in M10:** gitleaks-action replaced by the checksum-pinned binary (composite action, PR/push commit range + weekly full
-  history); README rewritten (badges, results, what I'd do next); `docs/architecture.md`; `docs/limitations.md` (23 items, the five
-  the owner named are 1, 2, 5, 9, 13); `docs/writeup.md`; `docs/media/linkedin-post.md`; `docs/media/video-storyboard.md`;
-  `docs/media/demo.gif` (captured from the live demo's prepared examples, no LLM quota used); `scripts/update_about.py` generates
-  `demo/about.json` from `eval/results.md` (test `tests/test_about.py`); live injection test with Gemini recorded in docs/security.md.
-- **Next concrete step:** owner approves; then merge the PR, close Dependabot #14 (superseded), redeploy happens from main
-  automatically (about.json changed), tag `v1.0.0` on the merge commit with release notes, and tell the owner. Do not tag before
-  approval. Optional: owner records the video from the storyboard.
+  All milestones 0 to 10 are complete.
+- **Next concrete step:** the owner records the 60 to 90 s video from `docs/media/video-storyboard.md` and adds it after the tag
+  (link from the README, e.g. YouTube unlisted or the release). Posting `docs/media/linkedin-post.md` is also the owner's.
+  No code work is pending.
 - **Owner actions pending:** deactivate the access keys of IAM user `project-admin` (owner said they are doing it; no by-hand
   AWS changes are pending). Review the Pillow audit ignore by **2027-01-31** ([issue #20](https://github.com/syedanish591/docs-index/issues/20)).
   Watch the email alerts (Budgets at $1 and $5, the traffic alarm).
@@ -37,7 +33,7 @@ Last updated: 2026-12-22
 | 7 | Hybrid search + rerank | done | [#11](https://github.com/syedanish591/docs-index/pull/11) | 2026-12-14 |
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
 | 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
-| 10 | Polish | in review (PR open, v1.0.0 not tagged) | | 2026-12-22 |
+| 10 | Polish (v1.0.0) | done, except the owner's QuickTime video | [#23](https://github.com/syedanish591/docs-index/pull/23) | 2026-12-23 |
 
 ## Latest evaluation
 
@@ -129,7 +125,7 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Wrote README, architecture, limitations, write-up, LinkedIn text, video storyboard; GIF via headless Chromium (Playwright, installed outside the repo) against the live demo using only prepared examples (no LLM quota).
 - Live injection test with Gemini alone: 0 of 7 followed (docs/security.md). `make check` exit 0 (565 passed, 96.9%). Eval not re-run: no change to parsing, chunking, embedding, ranking or prompts.
 - Review round 1 (owner): GIF re-recorded (cropped to the answer, CORS answer then source preview, background-tasks answer, Not found; 214 KB); README eval counts and Claude Desktop instructions fixed; citation figure unified on 0 of 48 in answers (205/205 is the search figure, explained in README); LinkedIn line added.
-- Left: owner approval, then merge #23, close #14, tag v1.0.0 (video added after the tag).
+- Owner approved; merged #23, closed Dependabot #14 (superseded), tagged v1.0.0. Left: the owner's video.
 
 ### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
 - Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.
