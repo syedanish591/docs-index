@@ -71,6 +71,7 @@ flowchart TB
 | File contents | untrusted data, never instructions | parser limits (size, pages, zip ratio); framed as quoted material in the prompt; the model has no tools; results returned over MCP carry `untrusted_content: true` ([ADR 0011](adr/0011-security-and-observability.md)) |
 | File paths | untrusted | resolved and checked to stay inside the indexed root, every entry point |
 | Visitor questions (demo) | untrusted | length and character checks, per-visitor and global daily limits, answers verified like any other ([security.md](security.md#public-demo-aws-lambda-milestone-9)) |
+| Requests to the local GUI | untrusted until they pass the gatekeeper | Host, Origin, token to cookie, JSON content type ([security.md](security.md#local-gui-milestone-11)) |
 | LLM output | untrusted | JSON schema, quotes verified verbatim, citation ids restricted to chunks shown |
 
 ## Where the code is
@@ -84,11 +85,12 @@ flowchart TB
 | Answers | `answer.py`, `llm.py` |
 | MCP | `mcp_server.py`, `service.py`, `http_layer.py` |
 | Demo | `demo/` (app, quota, runtime, handler, static page) |
+| Local GUI | `gui/` (gatekeeper, app, registry, launcher, static page; [ADR 0013](adr/0013-local-gui.md)) |
 | Logging | `observability.py` |
 
 ## Deployment
 
-Local: `docs-index index`, then `serve` (MCP) or `make app` (web page). Demo: CI builds the index
+Local: `docs-index index`, then `serve` (MCP) or `make app` (demo page); `docs-index ui` is the local app for your own folders (milestone 11). Demo: CI builds the index
 from `corpus/`, bakes it and the model into a 211 MiB arm64 zip, and deploys it with SAM through
 a GitHub OIDC role; keys live in SSM Parameter Store, limits and the answer cache in DynamoDB, and a
 traffic alarm can stop the function ([deploy-aws.md](deploy-aws.md)).

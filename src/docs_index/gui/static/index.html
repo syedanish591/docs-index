@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>docs-index</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the main area</a>
+  <div id="banner" role="alert" hidden></div>
+  <div class="layout">
+    <aside aria-label="Folders">
+      <h1>docs-index</h1>
+      <ul id="folders" class="folders"></ul>
+      <button type="button" id="connect" disabled>Connect a folder</button>
+    </aside>
+    <main id="main" tabindex="-1">
+      <section id="empty" aria-labelledby="empty-title">
+        <h2 id="empty-title">Ask questions about your own documents</h2>
+        <p>Connect a folder of Markdown, text, PDF, Word or Excel files. docs-index reads it
+          (it never changes your files), keeps its index up to date, and answers with the exact
+          quote behind every citation.</p>
+        <p class="small">Connecting folders is not available in this build yet.</p>
+      </section>
+      <section aria-labelledby="about-title">
+        <h2 id="about-title">This install</h2>
+        <dl id="about" class="about"></dl>
+      </section>
+      <p id="status" role="status" aria-live="polite" class="small"></p>
+    </main>
+  </div>
+</body>
+</html>

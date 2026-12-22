@@ -25,6 +25,7 @@ Full rationale lives in two docs (the owner can share them):
 - UI: one plain HTML/CSS/JS chat page served by FastAPI (`src/docs_index/demo/`) with clickable
   citations, verified quotes and source preview; the same page runs locally (`make app`) and on
   Lambda. Streamlit was dropped on 2026-12-16 (ADR 0012).
+- Local GUI (owner-approved 2026-12-23): `docs-index ui` in `src/docs_index/gui/`, never touching `demo/` or the Lambda build; see ADR 0013 and docs/plans/m11-local-gui.md.
 - No LangChain or LlamaIndex. Keep the core small and readable.
 - Demo corpus: documentation of one or two open-source projects with a redistributable docs licence,
   pinned to a version, plus a few pages converted to PDF and DOCX. Sources and licences in corpus/SOURCES.md.
