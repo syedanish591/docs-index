@@ -98,6 +98,29 @@ global cap; the global cap means a determined visitor can spend the whole day's 
 (examples keep working); the breaker needs a manual reset; the model's answer to a new question is
 only as good as the evaluation numbers in the About panel.
 
+## Local GUI (milestone 11)
+
+`docs-index ui` serves a web page on `127.0.0.1` for one person's own machine
+([ADR 0013](adr/0013-local-gui.md), plan in [docs/plans/m11-local-gui.md](plans/m11-local-gui.md)).
+The risk is not the internet; it is any web page you visit telling your browser to call
+`127.0.0.1`. Controls, all in `gui/security.py` and tested in `tests/test_gui_security.py`:
+
+| Threat | Control |
+|---|---|
+| Cross-site request from a page you visit | `HttpOnly`, `SameSite=Strict` cookie; Origin (when sent) must equal `http://127.0.0.1:<port>`; Sec-Fetch-Site (when sent) must be same-origin or none; JSON content type required to change anything; no CORS headers at all |
+| DNS rebinding | Host must be `127.0.0.1:<port>` or `localhost:<port>`, for every route including `/health` |
+| Another site guessing the way in | 32-byte launch token, constant-time comparison, valid once, exchanged for a different random session id; no password, so nothing to brute-force |
+| Script injected through text | CSP `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`; the page sets server text with `textContent` only (a test bans `innerHTML` and friends) |
+| Keys and history readable | Keys only from the environment or `.env`, never returned (`/api/settings` says configured or not) and registered with the log scrubber; data folder 0700, files 0600, set before SQLite writes |
+
+**Out of scope: a local program running as you.** It could read your files, your `.env` and the
+token (from the process list) directly, so there is nothing it could gain from the API that it
+cannot already do. Cookies are also not isolated by port on `127.0.0.1`: the browser sends
+`docs_index_<port>` to every local web server you open, so do not browse other servers on
+`127.0.0.1` in the same browser while the app is running. The port in the cookie name only keeps
+two instances from overwriting each other's cookie. Losing the session (closing the browser) means
+restarting `docs-index ui`; the terminal and the 401 page say so.
+
 ## Accepted dependency advisories
 
 `pip-audit` runs with `--strict`; the only advisory it is told to ignore is listed here with the

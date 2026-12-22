@@ -3,21 +3,27 @@
 Read this first at the start of every session. Rules for keeping it current are in CLAUDE.md
 ("Progress tracking"). Dates are the local dates in `git log`.
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Current status
 
-- **Milestone:** 10 (portfolio polish) is **done** except the owner's QuickTime video: PR [#23](https://github.com/syedanish591/docs-index/pull/23)
-  merged 2026-12-23, tag `v1.0.0` and GitHub release on the merge commit. Milestone 9 stays live
-  (https://l6e5p523ebhqz3imhu7mkbbita0gcuzj.lambda-url.ap-south-1.on.aws/; 211 MiB package, cold 3.8 s billed, warm 3 ms).
-  All milestones 0 to 10 are complete.
-- **Next concrete step:** the owner records the 60 to 90 s video from `docs/media/video-storyboard.md` and adds it after the tag
-  (link from the README, e.g. YouTube unlisted or the release). Posting `docs/media/linkedin-post.md` is also the owner's.
-  No code work is pending.
-- **Owner actions pending:** deactivate the access keys of IAM user `project-admin` (owner said they are doing it; no by-hand
-  AWS changes are pending). Review the Pillow audit ignore by **2027-01-31** ([issue #20](https://github.com/syedanish591/docs-index/issues/20)).
-  Watch the email alerts (Budgets at $1 and $5, the traffic alarm).
-- **Blockers:** none. Without the admin keys, changing `infra/bootstrap.yaml` needs an admin login again; app deploys do not.
+- **Milestone:** 11 (local GUI, `docs-index ui`) is **in progress** on branch `m11-gui`; plan in
+  [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md), five PRs (A to E), one at a time, each
+  approved by the owner before it starts. Milestones 0 to 10 are complete (v1.0.0 tagged).
+- **PR A (foundation): built, `make check` exit 0, PR open and waiting for the owner's review.** Next after
+  merge: PR B (folders and indexing). Before PR B, list what will change and wait for approval.
+- **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; retrieval eval
+  must stay identical (comparison shown in PR D); no test calls a real LLM or touches folders outside
+  temporary directories; PR B reports memory with 1 and 3 folders and the time to index 1,000 files;
+  stop before tagging v1.1.0 and show the README section and the screenshot.
+- **Security table coverage (plan):** PR A tests rows cross-site, DNS rebinding, other program, script
+  injection (CSP and `textContent`), key and file-mode leaks. Still to come with their routes: reading files
+  outside a folder, sensitive-folder blocklist, Open allowlist (PR B/C), prompt injection through ask (PR C),
+  cloud confirm and folder limits (PR B).
+- **Owner actions pending:** the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post;
+  deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
+  ([issue #20](https://github.com/syedanish591/docs-index/issues/20)); watch the email alerts.
+- **Blockers:** none.
 
 ## Milestones
 
@@ -34,6 +40,7 @@ Last updated: 2026-12-22
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
 | 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
 | 10 | Polish (v1.0.0) | done, except the owner's QuickTime video | [#23](https://github.com/syedanish591/docs-index/pull/23) | 2026-12-23 |
+| 11 | Local GUI (v1.1.0), PRs A to E | A in review | | |
 
 ## Latest evaluation
 
@@ -119,6 +126,12 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Security limits and the live injection results are in docs/security.md (14 known limitations): model compliance is not guaranteed, rate limit is per process, parsers run in-process.
 
 ## Session log (newest first)
+
+### 2026-12-23: milestone 11, PR A foundation (m11-gui)
+- Plan moved to `docs/plans/m11-local-gui.md`. Built `gui/` (paths, registry, security, app, launch, static shell), `docs-index ui` (`--port` 8790, `--no-browser`, `--data-dir`), ADR 0013, a GUI section in docs/security.md, CLAUDE.md note, FastAPI into the main dependencies (`uv.lock` +2 lines; Lambda group untouched).
+- Owner's additions: token single-use (restart hint in the terminal and on the 401 page), cookie name `docs_index_<port>`, localhost redirects to 127.0.0.1, `/health` passes the Host check and says only `ok`, "local program running as me" out of scope in the threat model.
+- Found while testing: the registry connection is closed from the server's thread (needs `check_same_thread=False`); `mkdir(exist_ok)` on a file raises `FileExistsError` (now a `DataDirError`); the test client's own log line held the token (the assertion looks at `docs_index` loggers only). Real run checked with curl: foreign Origin 403, wrong Host 403, no cookie 401, form post 415, token replay 401, listener on 127.0.0.1 only.
+- `make check` exit 0: 609 passed, 97.0% coverage. Eval not run: no change to parsing, chunking, embedding, ranking or prompts.
 
 ### 2026-12-22: milestone 10, portfolio polish (m10-polish)
 - Replaced `gitleaks-action` with the pinned gitleaks 8.30.1 binary (sha256-checked, `.github/actions/install-gitleaks`), scanning each push's or PR's commit range; weekly full-history job kept. Dependabot #14 is superseded.

@@ -122,7 +122,21 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--http", action="store_true", help="Streamable HTTP; needs MCP_TOKEN")
     serve.add_argument("--host", help="HTTP bind address (default 127.0.0.1, or MCP_HOST)")
     serve.add_argument("--port", type=int, help="HTTP port (default 8765, or MCP_PORT)")
+    ui = commands.add_parser(
+        "ui", help="local web app: connect folders, watch them index, ask questions"
+    )
+    ui.add_argument("--port", type=_port, default=8790, help="default: %(default)s")
+    ui.add_argument("--no-browser", action="store_true", help="only print the link")
+    ui.add_argument(
+        "--data-dir", type=Path, help="where indexes and history live (default: app data)"
+    )
     return parser
+
+
+def _port(text: str) -> int:
+    if not text.isdigit() or not 1 <= int(text) <= 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port between 1 and 65535")
+    return int(text)
 
 
 def _add_sync_options(parser: argparse.ArgumentParser) -> None:
@@ -223,6 +237,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _serve(args)
     if args.command == "watch":
         return _watch(args)
+    if args.command == "ui":
+        from docs_index.gui.launch import run  # imported here: the web stack loads only for `ui`
+
+        return run(args.port, args.data_dir, not args.no_browser)
     if args.command != "index":
         parser.print_help()
         return 0
