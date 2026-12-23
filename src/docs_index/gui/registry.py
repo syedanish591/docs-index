@@ -6,7 +6,11 @@ version, so a later migration is one more entry in ``MIGRATIONS``.
 
 from __future__ import annotations
 
+import secrets
 import sqlite3
+import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from docs_index.gui.paths import create_private_file
@@ -42,9 +46,35 @@ class RegistryError(RuntimeError):
     """The registry file cannot be used."""
 
 
+class FolderLimitError(RegistryError):
+    """Too many folders are connected."""
+
+
+@dataclass(frozen=True)
+class FolderRecord:
+    id: str
+    name: str
+    path: Path
+    paused: bool
+    cloud_ack_at: str
+    created_at: str
+
+
+def _record(row: sqlite3.Row | tuple[object, ...]) -> FolderRecord:
+    return FolderRecord(
+        str(row[0]), str(row[1]), Path(str(row[2])), bool(row[3]), str(row[4]), str(row[5])
+    )
+
+
+_SELECT = "SELECT id, name, path, paused, cloud_ack_at, created_at FROM folders"
+
+
 class Registry:
+    """Thread-safe: request threads and sync threads share one connection behind a lock."""
+
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._db = connection
+        self._lock = threading.RLock()
 
     @classmethod
     def open(cls, path: Path) -> Registry:
@@ -76,4 +106,45 @@ class Registry:
                 # executescript issued BEGIN; the context manager commits it
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
+
+    # -- folders ---------------------------------------------------------------------------
+
+    def folders(self) -> list[FolderRecord]:
+        """In the order they were connected (insertion order: timestamps tie within a second)."""
+        with self._lock:
+            rows = self._db.execute(_SELECT + " ORDER BY rowid")
+            return [_record(row) for row in rows.fetchall()]
+
+    def folder(self, folder_id: str) -> FolderRecord | None:
+        with self._lock:
+            row = self._db.execute(_SELECT + " WHERE id = ?", (folder_id,)).fetchone()
+            return _record(row) if row is not None else None
+
+    def add_folder(self, path: Path, name: str, max_folders: int) -> FolderRecord:
+        """Record a folder the user confirmed the cloud notice for (stamped now)."""
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        record = FolderRecord(secrets.token_hex(6), name, path, False, now, now)
+        with self._lock, self._db:
+            if self._db.execute("SELECT COUNT(*) FROM folders").fetchone()[0] >= max_folders:
+                raise FolderLimitError(f"at most {max_folders} folders can be connected")
+            self._db.execute(
+                "INSERT INTO folders (id, name, path, paused, cloud_ack_at, created_at) "
+                "VALUES (?, ?, ?, 0, ?, ?)",
+                (record.id, name, str(path), now, now),
+            )
+        return record
+
+    def rename_folder(self, folder_id: str, name: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE folders SET name = ? WHERE id = ?", (name, folder_id))
+
+    def set_paused(self, folder_id: str, paused: bool) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE folders SET paused = ? WHERE id = ?", (int(paused), folder_id))
+
+    def remove_folder(self, folder_id: str) -> None:
+        """Delete the row; its history goes with it (ON DELETE CASCADE)."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))

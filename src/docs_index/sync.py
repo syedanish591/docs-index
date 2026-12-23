@@ -25,7 +25,8 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -108,7 +109,14 @@ class Syncer:
         embedder_factory: Callable[[], Embedder] | None = None,
         options: SyncOptions = SyncOptions(),
         clock: Callable[[], float] = time.monotonic,
+        work_lock: threading.Lock | None = None,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
+        """``work_lock``: held while indexing, so several syncers (one per folder) take turns.
+        ``on_event(kind, data)``: "waiting", "working", "progress", "report", "unavailable" and
+        "error"; called from the worker thread, must be quick and must not raise."""
+        self._work_lock = work_lock
+        self._on_event = on_event
         self._root = root.resolve()
         self._db_path = db_path
         self._config = config
@@ -147,6 +155,9 @@ class Syncer:
             self._observer.join(timeout)
         if self._thread is not None:
             self._thread.join(timeout)
+
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
 
     def wait_idle(self, timeout: float = 30.0) -> bool:
         """True once the first scan is done and nothing is queued or running."""
@@ -263,7 +274,20 @@ class Syncer:
             self._full_requested = False
             self._inflight += 1
         try:
-            report = index_folder(self._root, store, self._config, embedder)
+            if not self._root.is_dir():
+                # An unplugged drive or a renamed folder looks empty: indexing it would delete
+                # every document. Keep the index and look again soon.
+                self._unavailable()
+                return
+            with self._working() as acquired:
+                if not acquired:
+                    return
+                report = index_folder(
+                    self._root, store, self._config, embedder,
+                    progress=self._progress, cancel=self._stop.is_set,
+                )  # fmt: skip
+            if report.cancelled:
+                return
             stamp = datetime.now(UTC).isoformat(timespec="seconds")
             store.set_meta({"last_scan_at": stamp})
             with self._cond:
@@ -273,6 +297,7 @@ class Syncer:
                 self._counters.reports.append(report)
                 self._next_scan = self._clock() + self._options.scan_interval
             self._after(report, set())
+            self._emit("report", report=report, full=True)
         except Exception as error:
             self._record_error(f"scan failed: {type(error).__name__}: {error}")
             log.exception("full scan failed")
@@ -306,11 +331,21 @@ class Syncer:
             batch = {path: self._pending.pop(path) for path in settled}
             self._inflight += 1
         try:
-            report = index_folder(self._root, store, self._config, embedder, only=list(batch))
+            if not self._root.is_dir():
+                self._unavailable()
+                return
+            with self._working() as acquired:
+                if not acquired:
+                    return
+                report = index_folder(
+                    self._root, store, self._config, embedder, only=list(batch),
+                    progress=self._progress, cancel=self._stop.is_set,
+                )  # fmt: skip
             with self._cond:
                 self._counters.batches += 1
                 self._counters.reports.append(report)
             self._after(report, set(batch))
+            self._emit("report", report=report, full=False)
         except (OSError, sqlite3.Error, RuntimeError) as error:
             self._retry(batch, error)
         finally:
@@ -367,6 +402,43 @@ class Syncer:
     def _record_error(self, message: str) -> None:
         with self._cond:
             self._counters.last_error = message
+        self._emit("error", message=message)
+
+    def _emit(self, kind: str, **data: Any) -> None:
+        if self._on_event is None:
+            return
+        try:
+            self._on_event(kind, data)
+        except Exception:  # a listener must never stop the worker
+            log.exception("sync listener failed")
+
+    def _progress(self, done: int, total: int) -> None:
+        self._emit("progress", done=done, total=total)
+
+    def _unavailable(self) -> None:
+        with self._cond:
+            self._next_scan = self._clock() + min(self._options.scan_interval, 5.0)
+        self._emit("unavailable")
+
+    @contextmanager
+    def _working(self) -> Generator[bool]:
+        """Hold the shared work lock (if any); False when stopped while waiting for it."""
+        lock = self._work_lock
+        if lock is None:
+            self._emit("working")
+            yield True
+            return
+        if not lock.acquire(blocking=False):
+            self._emit("waiting")
+            while not lock.acquire(timeout=0.2):
+                if self._stop.is_set():
+                    yield False
+                    return
+        try:
+            self._emit("working")
+            yield True
+        finally:
+            lock.release()
 
 
 class _Handler(FileSystemEventHandler):

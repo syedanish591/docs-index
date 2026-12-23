@@ -76,3 +76,75 @@ the Lambda build are untouched.
   directly; that is out of scope (docs/security.md).
 - Tests for Security-table rows whose route does not exist yet land with that route: file reads
   and Open (PR B and C), the cloud confirm and folder limits (PR B), prompt injection (PR C).
+
+## Addendum: PR B, folders and indexing (2026-12-23)
+
+**One workspace per folder, one manager.** A workspace is a `Syncer` writing `indexes/<id>.db`
+(mode 0600, created before SQLite touches it). `WorkspaceManager` starts every unpaused folder at
+launch, turns what the syncers report into a status and into events, and owns the shared parts.
+The page is told through `GET /api/events` (server-sent events): `folder.status` (the whole
+status item), `folder.progress` (at most five a second per folder), `folder.error`, `sync.change`,
+`folders.changed` (reload the list) and `resync` (the page fell behind; reload). A tab that cannot
+keep up loses its oldest events and gets `resync`; publishing never waits for a page. A closed tab
+is noticed within a second. Ctrl+C does not wait for an open page (`timeout_graceful_shutdown=2`).
+
+**One embedding model and one work lock.** `SharedEmbedder` loads the model once and serialises
+`embed` calls; each folder's worker wraps it in its own `CachedEmbedder`. `Syncer` takes an
+optional `work_lock` held around every `index_folder` call, so folders index one at a time and the
+others show "waiting"; a worker waiting for the lock still stops promptly. `index_folder` takes
+optional `progress(done, total)` and `cancel()` arguments (checked between files; a document is one
+transaction, so a cancel leaves a consistent index and skips the deletions and scan signature,
+which the next run does). All of these default to off: indexing the same files with and without
+them gives byte-identical chunks and vectors (tested), so the CLI, MCP and eval are unchanged.
+
+**One embedding cache per folder, opened only by that folder's worker thread**
+(`indexes/<id>.cache.db`). The existing `CachedEmbedder` holds a SQLite connection tied to one
+thread, so a single shared cache would not be safe, and a per-folder file means removing a folder
+removes everything derived from its text. Editing one paragraph of a 40-section file re-embeds
+exactly the chunks whose text changed (tested). Re-index keeps the cache, so it is fast.
+
+**Status.** One word per state, shown beside the coloured dot: `downloading_model` (first run, no
+model files in `<data>/models`), `starting` (model loading from disk, or worker not yet scanning),
+`waiting` (another folder holds the work lock), `indexing` (with a percentage), `watching`
+(initial scan done, native file events) or `ready` (polling mode), `paused`, `unavailable`, `error`
+(with the reason). A model that cannot be downloaded shows `error` with the message, and the next
+scan retries.
+
+**A folder that disappears keeps its index.** `Syncer` now checks that its root is a folder before
+every scan. Previously an unplugged drive or a renamed folder looked empty and the scan deleted
+every document (this also affected `docs-index watch`; tested). The manager notices a missing folder
+within 30 seconds (`unavailable`, index kept) and restarts the worker, with a new file watcher,
+when it returns.
+
+**Re-index rebuilds.** It stops the worker, deletes that folder's index files and starts again; the
+folder's embedding cache is kept. Until the first documents are back, searches on it find nothing,
+and the confirm dialog says answers for the folder are unavailable until it finishes.
+
+**Remove** stops the worker (waiting up to 30 s; a `409` if it is still finishing a file), deletes
+the `.db`, `-wal`, `-shm` and cache files and the registry row, whose history rows go with it.
+History of questions asked of all folders (`folder_id` NULL) stays. The folder itself is never
+written to; a test compares every file before and after.
+
+**Which folders can be connected.** Refused, each with its reason: the disk root, the home folder
+itself, hidden folders (the name or any parent below home), the app's own data folder or a folder
+containing it, system folders (`/System`, `/Library`, `/Applications`, `/usr`, `/bin`, `/sbin`,
+`/etc`, `/var`, `/private`, `/dev`, `/cores`, `/opt`, and `/proc`, `/sys`, `/boot`, `/run`, `/lib`
+on Linux), and everything in `~/Library` **except** `~/Library/Mobile Documents/com~apple~CloudDocs`
+(iCloud Drive) and `~/Library/CloudStorage` (Dropbox, Google Drive, OneDrive), which are the
+cloud-synced folders the app supports. Symlinks are resolved before any check. A folder equal to,
+inside or containing a connected folder is refused. `~` in a pasted path means the app's idea of the
+home folder.
+
+**A test-only hook, unreachable in production.** macOS puts pytest's temporary folders under
+`/private/var`, which the system-folder rule refuses. `UiConfig.system_exempt` lists folders that
+skip *that one rule* (the home, hidden, Library, data-folder and overlap rules still apply, so they
+are tested with a fake home). It is a field of a dataclass that only code can build: there is no
+command-line flag, no environment variable and no setting, a test asserts `docs-index ui` accepts
+exactly `--port`, `--no-browser` and `--data-dir`, that the GUI modules never read the environment,
+and that the app `docs-index ui` builds refuses `/etc`, `/private` and (on macOS) pytest's own
+temporary folders.
+
+**Limits.** 10 folders, and 20,000 supported files per folder, checked when connecting by a walk
+that gives up early (200,000 entries) and counts only what the indexer would index. A folder that
+later grows past the limit keeps working; the dashboard shows a warning after the next full scan.
+Files over 100 MB are listed in the preview and are not indexed.

@@ -32,6 +32,9 @@ class Launch:
 def bind_loopback(port: int) -> socket.socket:
     """A socket on 127.0.0.1 only (port 0 picks a free one): nothing else on the network sees it."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Lets a restart right after Ctrl+C reuse the port while old connections sit in TIME_WAIT.
+    # It does not allow binding a port that another program is still listening on.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((LOOPBACK, port))
     except OSError:
@@ -51,7 +54,12 @@ def prepare(port: int, data_dir: Path | None = None) -> Launch:
         sock.close()
         raise
     config = uvicorn.Config(
-        app, log_config=None, access_log=False, server_header=False, date_header=False
+        app,
+        log_config=None,
+        access_log=False,
+        server_header=False,
+        date_header=False,
+        timeout_graceful_shutdown=2,  # an open event stream must not keep Ctrl+C waiting
     )
     return Launch(
         uvicorn.Server(config), sock, actual, root, f"http://{LOOPBACK}:{actual}/?token={token}"

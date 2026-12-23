@@ -62,9 +62,11 @@ class FastEmbedder:
         model: str = DEFAULT_MODEL,
         cache_dir: Path = DEFAULT_MODEL_DIR,
         model_path: Path | None = None,
+        batch_size: int = BATCH_SIZE,
     ) -> None:
         """``model_path``: a folder that already holds the model's files (the Lambda package);
-        nothing is downloaded and nothing is written next to them."""
+        nothing is downloaded and nothing is written next to them. ``batch_size``: passages
+        embedded at once; the model's working memory grows with it (and with passage length)."""
         from fastembed import TextEmbedding
 
         self._name = model
@@ -74,6 +76,7 @@ class FastEmbedder:
             else TextEmbedding(model_name=model, cache_dir=str(cache_dir))
         )
         self._dim = int(self._model.embedding_size)
+        self._batch_size = batch_size
         self._prefix = QUERY_PREFIXES.get(model, "")
 
     @property
@@ -87,7 +90,7 @@ class FastEmbedder:
     def embed_documents(self, texts: Sequence[str]) -> list[Vector]:
         if not texts:
             return []
-        return [_floats(v) for v in self._model.embed(list(texts), batch_size=BATCH_SIZE)]
+        return [_floats(v) for v in self._model.embed(list(texts), batch_size=self._batch_size)]
 
     def embed_query(self, text: str) -> Vector:
         return _floats(next(iter(self._model.embed([self._prefix + text]))))
@@ -125,6 +128,52 @@ class LazyEmbedder:
 
     def embed_query(self, text: str) -> Vector:
         return self._load().embed_query(text)
+
+
+class SharedEmbedder:
+    """One model for every folder: loaded on first use (or by ``load``), embed calls take turns.
+
+    Each folder's worker thread gets its own ``CachedEmbedder`` around this, so the model sits in
+    memory once. ``close`` does nothing: whoever wraps this one must not unload it for the others.
+    """
+
+    def __init__(self, name: str, factory: Callable[[], Embedder]) -> None:
+        self._name = name
+        self._factory = factory
+        self._inner: Embedder | None = None
+        self._load_lock = threading.Lock()
+        self._use_lock = threading.Lock()
+
+    def load(self) -> Embedder:
+        with self._load_lock:
+            if self._inner is None:
+                self._inner = self._factory()
+            return self._inner
+
+    @property
+    def loaded(self) -> bool:
+        return self._inner is not None
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def dim(self) -> int:
+        return self.load().dim
+
+    def embed_documents(self, texts: Sequence[str]) -> list[Vector]:
+        inner = self.load()
+        with self._use_lock:
+            return inner.embed_documents(texts)
+
+    def embed_query(self, text: str) -> Vector:
+        inner = self.load()
+        with self._use_lock:
+            return inner.embed_query(text)
+
+    def close(self) -> None:
+        """Deliberately empty: the model outlives any one folder."""
 
 
 def _floats(vector: Any) -> Vector:

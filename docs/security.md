@@ -111,7 +111,11 @@ The risk is not the internet; it is any web page you visit telling your browser 
 | DNS rebinding | Host must be `127.0.0.1:<port>` or `localhost:<port>`, for every route including `/health` |
 | Another site guessing the way in | 32-byte launch token, constant-time comparison, valid once, exchanged for a different random session id; no password, so nothing to brute-force |
 | Script injected through text | CSP `default-src 'self'` with no inline script or style, `frame-ancestors 'none'`; the page sets server text with `textContent` only (a test bans `innerHTML` and friends) |
-| Keys and history readable | Keys only from the environment or `.env`, never returned (`/api/settings` says configured or not) and registered with the log scrubber; data folder 0700, files 0600, set before SQLite writes |
+| Keys and history readable | Keys only from the environment or `.env`, never returned (`/api/settings` says configured or not) and registered with the log scrubber; data folder 0700, files 0600, set before SQLite writes (index and embedding-cache files included, whatever the umask) |
+| Connecting a sensitive folder | Refused with a reason: `/`, the home folder itself, hidden folders, `~/Library` (except iCloud Drive and `~/Library/CloudStorage`), system folders, the app's own data folder; symlinks resolved first; nested or overlapping folders refused. The one test-only exemption cannot be reached from the command line, the environment or a setting (ADR 0013) |
+| Data sent to the cloud | Connecting needs `cloud_ack: true`, stored with its date; the dialog says what is sent (the question and a few passages, never files) and to whom |
+| Exhausting the Mac | At most 10 folders and 20,000 supported files per folder (a bounded walk refuses early), existing per-file limits, one indexing job at a time, 64 KiB request bodies, a bounded event queue per open page |
+| Removing a folder deletes the wrong thing | Remove deletes only that folder's files under `indexes/` and its registry row; a test compares every byte of the connected folder before and after |
 
 **Out of scope: a local program running as you.** It could read your files, your `.env` and the
 token (from the process list) directly, so there is nothing it could gain from the API that it

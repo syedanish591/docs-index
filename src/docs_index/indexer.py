@@ -15,7 +15,7 @@ import contextlib
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -44,6 +44,8 @@ class IndexReport:
     failures: list[tuple[str, str]] = field(default_factory=lambda: [])
     changed: bool = False  # the searchable content of the index is different after this run
     hashed: int = 0  # files whose bytes were read; 0 on a quiet re-scan of an old folder
+    total: int = 0  # supported files this run looked at (the whole folder for a full scan)
+    cancelled: bool = False  # stopped early at the caller's request; the index is consistent
 
 
 # A file modified less than this long before a scan is hashed even when size and mtime match what
@@ -173,8 +175,14 @@ def index_folder(
     config: ChunkConfig = DEFAULT_CONFIG,
     embedder: Embedder | None = None,
     only: Collection[str] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> IndexReport:
     """Bring the index in step with ``root``, or with just the paths in ``only``.
+
+    ``progress(done, total)`` is called after each file; ``cancel()`` is asked between files and a
+    True stops the run early (each document is its own transaction, so nothing is half-written,
+    and deletions and the scan signature are left for the next run). Both are optional.
 
     With an ``embedder``, chunks also get vectors; changing the model changes every document's
     inputs hash, so it triggers a full re-index. ``only`` holds files or folders relative to
@@ -202,6 +210,7 @@ def index_folder(
         } - set(candidates)
     includes = Includes(root)
     now = time.time_ns()
+    report.total = len(candidates)
     todo: list[tuple[str, Path, Document | None]] = []
     for relative, path in candidates.items():
         existing = known.get(relative)
@@ -209,6 +218,9 @@ def index_folder(
             report.unchanged += 1
         else:
             todo.append((relative, path, existing))
+    done = report.unchanged
+    if progress is not None:
+        progress(done, report.total)
     preloaded: dict[str, tuple[bytes, str]] = {}
     renames = _find_renames(todo, gone, known, preloaded, config, includes, embedder, report)
     for new_path, old_path in renames.items():
@@ -217,13 +229,20 @@ def index_folder(
         gone.discard(old_path)
         report.renamed += 1
         report.changed = True
+        done += 1
     for relative, path, existing in todo:
         if relative in renames:
             continue
+        if cancel is not None and cancel():
+            report.cancelled = True
+            return report
         _index_file(
             relative, path, existing, store, report, config, includes, embedder,
             preloaded.pop(relative, None),
         )  # fmt: skip
+        done += 1
+        if progress is not None:
+            progress(done, report.total)
     for old in sorted(gone):
         store.delete_document(old)
         report.removed += 1
