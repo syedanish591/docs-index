@@ -3,25 +3,44 @@
 Read this first at the start of every session. Rules for keeping it current are in CLAUDE.md
 ("Progress tracking"). Dates are the local dates in `git log`.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Current status
 
-- **Milestone:** 11 (local GUI, `docs-index ui`) is **in progress** on branch `m11-gui`; plan in
-  [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md), five PRs (A to E), one at a time, each
-  approved by the owner before it starts. Milestones 0 to 10 are complete (v1.0.0 tagged).
-- **PR A (foundation): built, `make check` exit 0, PR open and waiting for the owner's review.** Next after
-  merge: PR B (folders and indexing). Before PR B, list what will change and wait for approval.
-- **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; retrieval eval
-  must stay identical (comparison shown in PR D); no test calls a real LLM or touches folders outside
-  temporary directories; PR B reports memory with 1 and 3 folders and the time to index 1,000 files;
-  stop before tagging v1.1.0 and show the README section and the screenshot.
-- **Security table coverage (plan):** PR A tests rows cross-site, DNS rebinding, other program, script
-  injection (CSP and `textContent`), key and file-mode leaks. Still to come with their routes: reading files
-  outside a folder, sensitive-folder blocklist, Open allowlist (PR B/C), prompt injection through ask (PR C),
-  cloud confirm and folder limits (PR B).
-- **Owner actions pending:** the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post;
-  deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
+- **Milestone 11 (local GUI, `docs-index ui`, ships as v1.1.0):** PR A and PR B are **merged** ([#24](https://github.com/syedanish591/docs-index/pull/24),
+  [#25](https://github.com/syedanish591/docs-index/pull/25)). **Next: PR C (ask one folder).** Plan: [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md)
+  (sections "API", "Security", "Frontend", "Work plan"); decisions and what was built: [ADR 0013](docs/adr/0013-local-gui.md) with its PR B addendum.
+- **Start here for PR C** (start from `main`, new branch e.g. `m11-c-ask`; follow the rules below):
+  1. Read this file, then the plan rows for PR C: Ask view, answer card and source preview, Open file and Reveal in Finder, chat history.
+  2. List what you will change and **wait for the owner's approval before writing code** (the owner's rule for every PR).
+  3. Build, then `make check` must exit 0 before pushing; open the PR, wait for CI, stop for the owner's review; the owner merges or says to.
+- **PR C scope from the plan:** `gui/opener.py` (Open file, Reveal in Finder via `open`, `open -R`, `xdg-open`; argument list, never a shell);
+  routes `POST /api/ask` (question up to 300 characters, `scope` a folder id or `all` - only a folder id in PR C; 429 while another question runs; returns the demo's
+  payload shape plus a history id), `GET /api/source?folder=&file=&location=`, `POST /api/open`, `GET /api/history?folder=&limit=`,
+  `DELETE /api/history/{id}`, `DELETE /api/history?folder=`; Ask and History views in the page; copy (do not edit) the demo's answer card, status badge,
+  citation list and highlighted source preview from `src/docs_index/demo/static/` into `gui/static/`; the "no API key" state (Ask explains what to add to `.env`,
+  also looked up in `<data dir>/.env`), "provider failed" and "Not found" states; history capped at 1,000 per folder.
+- **Pieces PR C reuses (do not rebuild):** `answer_question` in `answer.py` (PR D splits it into retrieve and answer-from-hits; PR C may call it as is),
+  `DocsService` for search and source text (`service.py`, `resolve_inside`), the LLM chain `llm.build_chain`, `demo/payload.py` for the answer payload shape,
+  `WorkspaceManager` (`gui/workspace.py`: `index_path(id)`, `shared_embedder`, `item(id)`), `Registry` (`history` table exists, `folder_id` NULL means "all folders",
+  cascade delete), the gatekeeper (every route is behind it; add routes to `gui/app.py`), `tests/gui_support.py` (`running_gui`, `Gui`, fake embedder; add a scripted
+  provider from `tests/fake_llm.py`).
+- **Security rows PR C must test (tests/test_gui_security.py):** reading files outside a folder (`file=../../.ssh/id_ed25519`, a symlink pointing out;
+  `resolve_inside`, only files in that folder's index), opening runs code (only regular, indexed files ending in `.md .txt .pdf .docx .xlsx`; `install.command` and non-indexed
+  paths refused; `open` called with an argument list), script injected through document text (a document or answer containing `<script>` shows as text; the page already
+  bans `innerHTML`), prompt injection (the existing 16 injection tests pass against the new route), keys never returned or logged. Re-index in progress: answers for that folder are unavailable
+  (`rebuilding` is in the folder item).
+- **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; the retrieval eval must stay identical (full comparison shown in PR D);
+  no test calls a real LLM or touches folders outside temporary directories (use `running_gui`; macOS temp folders need its `system_exempt` hook); `make check` exit 0 before each push,
+  never merge on red; update PROGRESS.md as you go; stop before tagging v1.1.0 and show the owner the README section and the screenshot.
+- **Owner decisions so far:** blocklist keeps `~/Library` blocked but allows iCloud Drive and `~/Library/CloudStorage`; the app embeds 8 passages at a time (`GUI_BATCH_SIZE`, kept);
+  one embedding cache per folder; re-index is a rebuild; the CLI's 1.64 GB peak is a documented follow-up ([limitations.md](docs/limitations.md) item 24).
+- **v1.1.0 release notes:** draft in [docs/release-notes-v1.1.0.md](docs/release-notes-v1.1.0.md); the "Bug fixes" section already holds the missing-folder fix; add features and the README section in PR E.
+- **Numbers (PR B, [docs/measurements-m11.md](docs/measurements-m11.md)):** 1,000 files index in 96 s; memory 328 MB (1 folder), 338 MB (3 folders), peak 588 MB on a content-heavy folder.
+  Retrieval eval byte-identical to v1.0.0 (hit@5 0.939, location 0.879, MRR 0.847, multi-doc 0.812). Tests: 669 passed, 96.7% coverage; `make sync-loop` (also runs the GUI folder tests) 20 of 20.
+- **How to run and look at it:** `uv run docs-index ui` (port 8790, opens the browser with a single-use link; restart it if the session is lost). A headless-browser smoke test used in PR B lives outside the repo
+  (`uv run --no-project --with playwright python <script>`; Playwright's page CSP forbids `eval`, so poll from Python instead of `wait_for_function`).
+- **Owner actions pending:** the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post; deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
   ([issue #20](https://github.com/syedanish591/docs-index/issues/20)); watch the email alerts.
 - **Blockers:** none.
 
