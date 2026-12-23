@@ -148,3 +148,48 @@ temporary folders.
 that gives up early (200,000 entries) and counts only what the indexer would index. A folder that
 later grows past the limit keeps working; the dashboard shows a warning after the next full scan.
 Files over 100 MB are listed in the preview and are not indexed.
+
+## Addendum: PR C, ask one folder (2026-12-24)
+
+**Ask calls `answer_question` as it is.** One folder, one index, the unchanged pipeline and prompts,
+so the retrieval eval is untouched; the retrieve/answer split waits for PR D ("All folders").
+`scope` is already in the request (a folder id or `all`); `all` answers 400 until PR D.
+
+**Order of checks in `POST /api/ask`**, each refusing before anything costs money: question
+(3 to 300 characters, no control characters) -> folder exists -> **a stored cloud acknowledgement**
+(read from the registry on every question, not from memory, so a missing one cannot be bypassed;
+`403 cloud_ack_required`) -> not being rebuilt (`409`) -> something indexed (`409`) -> one question
+at a time (`429`, so free-tier quotas are not spent in parallel) -> an LLM chain exists
+(`503 no_key`, which says what to put in `.env`) -> the answer. A provider failure is `502`, unless
+no cloud key is configured at all, which is the same `no_key` state. Questions that fail are not
+saved to the history. A folder that is still indexing can be asked: the answer says it was made
+from what was indexed so far (`partial_index`).
+
+**The refusal number is shown, not hidden.** Every answer carries `details`: the best vector
+similarity, the refusal threshold (0.66, tuned on the FastAPI docs), who answered, model calls and
+timings. The page shows them in a collapsed "Details" section, so a wrong "Not found" on personal
+notes can be traced to the number that caused it (the plan's Risks section). The same object is
+stored in the history entry, and a saved answer is shown again without asking the model.
+
+**History** is the `history` table created in PR A: one row per answered question with the whole
+payload as JSON, the newest 1,000 kept per folder, cascade-deleted with the folder. Entries that
+no longer parse are skipped, not fatal.
+
+**Open file and Reveal in Finder** (`gui/opener.py`) judge a file by what it *is*, not by what it is
+called. The relative name must be in that folder's index; it is then resolved with symlinks
+followed, and only the resolved path is checked: inside the folder, a regular file, and an
+extension in `.md .txt .pdf .docx .xlsx`. So a `notes.md` that is a link to `install.command`, or to
+a file outside the folder, is refused. `open` is run with an argument list (never a shell) and the
+absolute resolved path, so a name starting with `-` cannot become an option. Between the check and
+`open` a file could still be swapped by a program running as the same user; that program is out of
+scope in the threat model (docs/security.md).
+
+**Source preview** reuses `DocsService.read_page` (the MCP tool's code): indexed files only,
+`resolve_inside` on the real path, the section's text, and a note when the file changed since it was
+indexed. The page highlights the verified quote in it.
+
+**Keys from the data folder's `.env`.** Settings were already read from `.env` in the working
+folder; `<data dir>/.env` is now read too, for running outside the repo. Starting the app sets
+every file under the data folder to 0600, so a `.env` that others could read is tightened. The
+mode is looked at first and a warning is printed (the path only, never the contents).
+

@@ -2,6 +2,22 @@
 
 Older session-log entries moved out of PROGRESS.md (newest first).
 
+### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
+- Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.
+- Set GitHub variables and secret from the stack outputs, merged #15. First deploy failed: GitHub issues immutable OIDC subjects for this repo, so the trust condition never matched; fixed in bootstrap.yaml and the stack, reran: deploy (UPDATE_COMPLETE) and smoke test passed from `main`. No IAM policy gaps found.
+
+### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
+- Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
+- Found by tests: a slots dataclass default read as a descriptor (`Limits.visitor_answers`); fixed. Prepared examples (6) were generated with the real LLM chain; CI rebuilds the index and gets the same fingerprint.
+- Package cut to 211 MiB (Pillow stub etc.), Streamlit removed (`make app` = chat page). Deployed 2026-12-15 20:19 UTC; smoke test passes; live 429 after 6 new answers confirmed. Measured 405 MB memory, cold 3.8 s billed, warm 3 ms. Kept 1536 MB.
+- Left: nothing; see 2026-12-22.
+
+### 2026-12-14: milestone 8, security and observability (m8-security)
+- Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
+- CI: `security.yml` (gitleaks over each push's or PR's commits, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
+- Live injection test (`RUN_LIVE_LLM_TESTS=1`): 0 attacks followed in 10 cases (phi3:mini 7/7, Groq 3/3 completed); Groq failed JSON validation on 4 of 7 poisoned questions vs 0 of 8 clean ones (limitation 14); Gemini quota exhausted.
+- Left: CI result on the PR, then owner merge.
+
 ### 2026-12-14: milestone 7 follow-ups (m7-followups)
 - Held-out re-run once (comparison in `eval/results-heldout.md`); q45 label verified correct, model fault recorded in the eval regression list; changelog words and lead size moved into settings with tests; held-out answer report heading said "dev" (fixed).
 

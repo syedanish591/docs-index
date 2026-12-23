@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from docs_index.gui.app import UiConfig, create_app
+from docs_index.gui.asking import Chains
 from docs_index.gui.paths import ensure_data_dir
 from docs_index.gui.security import cookie_name
+from docs_index.llm import LLMProvider
 from docs_index.settings import Settings
 from docs_index.sync import SyncOptions
 from tests.fake_embedder import FakeEmbedder
@@ -34,9 +36,15 @@ def make_settings() -> Settings:
     )
 
 
-def make_client(data_dir: Path, port: int = PORT, token: str = TOKEN, **config: Any) -> TestClient:
+def make_client(
+    data_dir: Path,
+    port: int = PORT,
+    token: str = TOKEN,
+    settings: Settings | None = None,
+    **config: Any,
+) -> TestClient:
     root = ensure_data_dir(data_dir)
-    app = create_app(UiConfig(root, port, token, make_settings(), **config))
+    app = create_app(UiConfig(root, port, token, settings or make_settings(), **config))
     return TestClient(app, base_url=f"http://127.0.0.1:{port}", follow_redirects=False)
 
 
@@ -132,3 +140,8 @@ def running_gui(tmp: Path, embedder: FakeEmbedder | None = None, **config: Any) 
     with client:
         sign_in(client)
         yield Gui(client, tmp, home, tmp / "data", embedder)
+
+
+def chains_of(llm: LLMProvider | None, strong: LLMProvider | None = None) -> Callable[..., Chains]:
+    """A ``chains_factory`` that hands out a scripted provider (no network, no keys)."""
+    return lambda _settings: Chains(llm, strong)

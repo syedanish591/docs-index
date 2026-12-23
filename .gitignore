@@ -224,3 +224,6 @@ __marimo__/
 
 # docs-index local index
 .docs-index/
+
+# macOS
+.DS_Store

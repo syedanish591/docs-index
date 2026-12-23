@@ -12,7 +12,12 @@ from pathlib import Path
 import uvicorn
 
 from docs_index.gui.app import UiConfig, create_app
-from docs_index.gui.paths import DataDirError, default_data_dir, ensure_data_dir
+from docs_index.gui.paths import (
+    DataDirError,
+    default_data_dir,
+    ensure_data_dir,
+    env_file_exposed,
+)
 from docs_index.gui.registry import RegistryError
 from docs_index.gui.security import new_token
 from docs_index.observability import configure_logging
@@ -76,6 +81,8 @@ def _open_when_ready(launch: Launch) -> None:
 
 def run(port: int, data_dir: Path | None, open_browser: bool) -> int:
     configure_logging("text")
+    # Looked at before the app starts: starting it tightens every file in the data folder.
+    exposed = env_file_exposed(data_dir if data_dir is not None else default_data_dir())
     try:
         launch = prepare(port, data_dir)
     except OSError as error:
@@ -85,6 +92,12 @@ def run(port: int, data_dir: Path | None, open_browser: bool) -> int:
         print(f"error: {error}")
         return 2
     print(f"docs-index ui is running. Data folder: {launch.data_dir}", flush=True)
+    if exposed is not None:
+        print(
+            f"warning: {exposed} could be read by other users of this computer. It holds API "
+            "keys, so docs-index has restricted it to your account (chmod 600).",
+            flush=True,
+        )
     print(f"Open this single-use link in your browser:\n  {launch.launch_url}", flush=True)
     print(
         "Stop with Ctrl+C. If the page says the session is not valid, press Ctrl+C here and run "

@@ -8,28 +8,18 @@ Last updated: 2026-12-24
 ## Current status
 
 - **Milestone 11 (local GUI, `docs-index ui`, ships as v1.1.0):** PR A and PR B are **merged** ([#24](https://github.com/syedanish591/docs-index/pull/24),
-  [#25](https://github.com/syedanish591/docs-index/pull/25)). **Next: PR C (ask one folder).** Plan: [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md)
-  (sections "API", "Security", "Frontend", "Work plan"); decisions and what was built: [ADR 0013](docs/adr/0013-local-gui.md) with its PR B addendum.
-- **Start here for PR C** (start from `main`, new branch e.g. `m11-c-ask`; follow the rules below):
-  1. Read this file, then the plan rows for PR C: Ask view, answer card and source preview, Open file and Reveal in Finder, chat history.
-  2. List what you will change and **wait for the owner's approval before writing code** (the owner's rule for every PR).
-  3. Build, then `make check` must exit 0 before pushing; open the PR, wait for CI, stop for the owner's review; the owner merges or says to.
-- **PR C scope from the plan:** `gui/opener.py` (Open file, Reveal in Finder via `open`, `open -R`, `xdg-open`; argument list, never a shell);
-  routes `POST /api/ask` (question up to 300 characters, `scope` a folder id or `all` - only a folder id in PR C; 429 while another question runs; returns the demo's
-  payload shape plus a history id), `GET /api/source?folder=&file=&location=`, `POST /api/open`, `GET /api/history?folder=&limit=`,
-  `DELETE /api/history/{id}`, `DELETE /api/history?folder=`; Ask and History views in the page; copy (do not edit) the demo's answer card, status badge,
-  citation list and highlighted source preview from `src/docs_index/demo/static/` into `gui/static/`; the "no API key" state (Ask explains what to add to `.env`,
-  also looked up in `<data dir>/.env`), "provider failed" and "Not found" states; history capped at 1,000 per folder.
-- **Pieces PR C reuses (do not rebuild):** `answer_question` in `answer.py` (PR D splits it into retrieve and answer-from-hits; PR C may call it as is),
-  `DocsService` for search and source text (`service.py`, `resolve_inside`), the LLM chain `llm.build_chain`, `demo/payload.py` for the answer payload shape,
-  `WorkspaceManager` (`gui/workspace.py`: `index_path(id)`, `shared_embedder`, `item(id)`), `Registry` (`history` table exists, `folder_id` NULL means "all folders",
-  cascade delete), the gatekeeper (every route is behind it; add routes to `gui/app.py`), `tests/gui_support.py` (`running_gui`, `Gui`, fake embedder; add a scripted
-  provider from `tests/fake_llm.py`).
-- **Security rows PR C must test (tests/test_gui_security.py):** reading files outside a folder (`file=../../.ssh/id_ed25519`, a symlink pointing out;
-  `resolve_inside`, only files in that folder's index), opening runs code (only regular, indexed files ending in `.md .txt .pdf .docx .xlsx`; `install.command` and non-indexed
-  paths refused; `open` called with an argument list), script injected through document text (a document or answer containing `<script>` shows as text; the page already
-  bans `innerHTML`), prompt injection (the existing 16 injection tests pass against the new route), keys never returned or logged. Re-index in progress: answers for that folder are unavailable
-  (`rebuilding` is in the folder item).
+  [#25](https://github.com/syedanish591/docs-index/pull/25)). **PR C (ask one folder) is built on branch `m11-c-ask` and waiting for the owner's review**
+  (PR link below once opened); `make check` exit 0 (735 passed, 96.75% coverage). **Next after the owner merges: PR D (all folders and polish).**
+  Plan: [docs/plans/m11-local-gui.md](docs/plans/m11-local-gui.md); decisions: [ADR 0013](docs/adr/0013-local-gui.md) with its PR B and PR C addenda.
+- **What PR C added:** `gui/asking.py` (the ask checks and answer), `gui/opener.py` (Open and Reveal), history operations in `gui/registry.py`,
+  routes `POST /api/ask`, `GET /api/source`, `POST /api/open`, `GET /api/history`, `DELETE /api/history/{id}` and `DELETE /api/history?folder=`, an Ask / Dashboard / History
+  page, a startup warning for a group- or world-readable `<data dir>/.env`, `.DS_Store` in `.gitignore`. Owner's additions: best similarity and threshold in a collapsed "Details"
+  (stored in history), `/api/ask` refuses a folder with no stored cloud acknowledgement, Open/Reveal resolve symlinks first and always pass absolute paths.
+- **Start here for PR D** (new branch from `main` after PR C merges; follow the rules below): 1. read this file and the plan rows for PR D (retrieval split `answer_question` into retrieve and
+  answer-from-hits, `gui/multi.py` merge with RRF and prefixed chunk ids, settings view, every error state, cloud-folder polling, eval re-run with the full comparison);
+  2. list what you will change and **wait for the owner's approval before writing code**; 3. `make check` exit 0 before pushing, open the PR, wait for CI, stop for review.
+- **Left for PR D from PR C:** `/api/ask` with `scope: all` answers 400; history rows for "all" (`folder_id` NULL) are not written or listed yet; the page has no scope picker; the "Details" similarity
+  number is the only per-folder refusal aid (a per-folder threshold setting stays "later, if the manual check shows the problem").
 - **Rules for M11 (owner):** do not change `src/docs_index/demo/` or the Lambda build; the retrieval eval must stay identical (full comparison shown in PR D);
   no test calls a real LLM or touches folders outside temporary directories (use `running_gui`; macOS temp folders need its `system_exempt` hook); `make check` exit 0 before each push,
   never merge on red; update PROGRESS.md as you go; stop before tagging v1.1.0 and show the owner the README section and the screenshot.
@@ -37,10 +27,10 @@ Last updated: 2026-12-24
   one embedding cache per folder; re-index is a rebuild; the CLI's 1.64 GB peak is a documented follow-up ([limitations.md](docs/limitations.md) item 24).
 - **v1.1.0 release notes:** draft in [docs/release-notes-v1.1.0.md](docs/release-notes-v1.1.0.md); the "Bug fixes" section already holds the missing-folder fix; add features and the README section in PR E.
 - **Numbers (PR B, [docs/measurements-m11.md](docs/measurements-m11.md)):** 1,000 files index in 96 s; memory 328 MB (1 folder), 338 MB (3 folders), peak 588 MB on a content-heavy folder.
-  Retrieval eval byte-identical to v1.0.0 (hit@5 0.939, location 0.879, MRR 0.847, multi-doc 0.812). Tests: 669 passed, 96.7% coverage; `make sync-loop` (also runs the GUI folder tests) 20 of 20.
-- **How to run and look at it:** `uv run docs-index ui` (port 8790, opens the browser with a single-use link; restart it if the session is lost). A headless-browser smoke test used in PR B lives outside the repo
+  Retrieval eval byte-identical to v1.0.0 (hit@5 0.939, location 0.879, MRR 0.847, multi-doc 0.812). PR C changed no parsing, chunking, embedding, ranking or prompts, so the eval was not re-run.
+- **How to run and look at it:** `uv run docs-index ui` (port 8790, opens the browser with a single-use link; restart it if the session is lost). The headless-browser check used in PR B and C lives outside the repo
   (`uv run --no-project --with playwright python <script>`; Playwright's page CSP forbids `eval`, so poll from Python instead of `wait_for_function`).
-- **Owner actions pending:** the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post; deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
+- **Owner actions pending:** review PR C; the 60 to 90 s video (`docs/media/video-storyboard.md`) and the LinkedIn post; deactivate the access keys of IAM user `project-admin`; review the Pillow audit ignore by **2027-01-31**
   ([issue #20](https://github.com/syedanish591/docs-index/issues/20)); watch the email alerts.
 - **Blockers:** none.
 
@@ -59,7 +49,7 @@ Last updated: 2026-12-24
 | 8 | Security + logging | done | [#13](https://github.com/syedanish591/docs-index/pull/13) | 2026-12-14 |
 | 9 | Public demo on AWS Lambda (UI = FastAPI chat page) | done, deployed | [#15](https://github.com/syedanish591/docs-index/pull/15), [#19](https://github.com/syedanish591/docs-index/pull/19), [#21](https://github.com/syedanish591/docs-index/pull/21) | 2026-12-22 |
 | 10 | Polish (v1.0.0) | done, except the owner's QuickTime video | [#23](https://github.com/syedanish591/docs-index/pull/23) | 2026-12-23 |
-| 11 | Local GUI (v1.1.0), PRs A to E | A merged, B in review | [#24](https://github.com/syedanish591/docs-index/pull/24) (A) | 2026-12-23 |
+| 11 | Local GUI (v1.1.0), PRs A to E | A and B merged, C in review | [#24](https://github.com/syedanish591/docs-index/pull/24) (A), [#25](https://github.com/syedanish591/docs-index/pull/25) (B) | 2026-12-24 |
 
 ## Latest evaluation
 
@@ -146,6 +136,14 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 
 ## Session log (newest first)
 
+### 2026-12-24: milestone 11, PR C ask one folder (m11-c-ask)
+- Built on the approved list plus the owner's six additions: `gui/asking.py`, `gui/opener.py`, history in the registry, six routes, the Ask / Dashboard / History page (41 KB of hand-written HTML, CSS and JS in total), `.env` permission warning, `.DS_Store` ignored. `answer_question` is called as it is; the pipeline, prompts and eval are untouched.
+- Open and Reveal judge the resolved target (inside the folder, regular file, allowed extension) and pass an absolute path to an argument list; tested with a `notes.md` linked to a `.command` file and to a file outside the folder, a FIFO, a dangling link, and a name starting with `-`.
+- Found while building: the Markdown parser strips HTML, so a `<script>` in a `.md` file never reaches the quote check (the injection-through-text test uses a `.txt`); `tighten()` already chmods `.env` in the data folder at start-up, so the warning is read before the app starts and says the file was restricted; the fake embedder scores a short question 0.58, under the 0.66 floor, so tests ask with the page's own sentence.
+- `make check` exit 0 (735 passed, 1 skipped, 96.75%). My own new test left a dead log handler on the root logger (`launch.run` in a security test), which printed `Logging error` for every later test; it now restores logging like `test_gui_app.py` does (found because a full run printed it).
+- **Known flake, not from this PR:** `tests/test_sync.py::test_the_two_halves_of_a_rename_arrive_apart_and_are_still_one_batch` fails about 1 run in 20 (it sleeps 0.15 s inside a 0.3 s debounce, so a stall joins nothing). Measured on clean `main` at c52763d: 20 of 20, then 18 of 20 (the same test, twice) with `make sync-loop`; on this branch 19 of 20 three times. Alone it passes 40 of 40 on both. PR B's "20 of 20" was luck. Not touched here (outside PR C); proposed fix for a separate PR: a wider gap (for example 0.1 s inside a 0.5 s debounce) or waiting on the first batch instead of sleeping.
+- Real browser run (headless Chromium, fake model and scripted LLM, outside the repo): see the PR description.
+
 ### 2026-12-23: milestone 11, PR B folders and indexing (m11-b-folders)
 - Hooks in existing code, all optional and off by default: `index_folder(progress, cancel)`, `Syncer(work_lock, on_event)` plus a root check before every scan (an unplugged drive used to empty the index, CLI `watch` too), `SharedEmbedder`, `FastEmbedder(batch_size)`. Same files indexed with and without the hooks give identical chunks and vectors (test).
 - `gui/`: `paths.py` (blocklist, browse, bounded preview), `registry.py` folder operations, `events.py` (SSE bus), `workspace.py` (workspace per folder, shared model, status, remove/reindex/pause), nine routes, the dashboard page, `scripts/measure_gui.py`, ADR 0013 addendum, security.md rows.
@@ -169,20 +167,4 @@ Held-out, re-run once on 2026-12-14 with the second-pass pipeline (`eval/results
 - Review round 1 (owner): GIF re-recorded (cropped to the answer, CORS answer then source preview, background-tasks answer, Not found; 214 KB); README eval counts and Claude Desktop instructions fixed; citation figure unified on 0 of 48 in answers (205/205 is the search figure, explained in README); LinkedIn line added.
 - Owner approved; merged #23, closed Dependabot #14 (superseded), tagged v1.0.0. Left: the owner's video.
 
-### 2026-12-22: milestone 9 closed (m9-oidc-subject, audit-ignore-pillow-imagemath, m9-closeout)
-- Read the Pillow advisory (ImageMath `INT32_MIN / -1` crash), searched our dependencies for any use (none), added the documented ignore (#21) and issue #20. Merged #19 and #21; main green; the deploy after #19 passed. Drift detection on both stacks: IN_SYNC.
-- Set GitHub variables and secret from the stack outputs, merged #15. First deploy failed: GitHub issues immutable OIDC subjects for this repo, so the trust condition never matched; fixed in bootstrap.yaml and the stack, reran: deploy (UPDATE_COMPLETE) and smoke test passed from `main`. No IAM policy gaps found.
-
-### 2026-12-16: milestone 9, public demo on AWS Lambda (m9-lambda)
-- Measured first: Lambda's Python has no `enable_load_extension`, so vec0 is out; package is 244 MiB of 250 (onnxruntime 54, model 63, numpy 44). Added `snapshot.py` (exact numpy search, tested equal to vec0), `Store.open_snapshot`, `demo/` (FastAPI app, quota, runtime, handler, static page), `scripts/build_demo_assets.py`, `build_lambda.sh`, `smoke_test.py`, `template.yaml`, `infra/bootstrap.yaml`, deploy and smoke workflows, ADR 0012, security section, `docs/deploy-aws.md`.
-- Found by tests: a slots dataclass default read as a descriptor (`Limits.visitor_answers`); fixed. Prepared examples (6) were generated with the real LLM chain; CI rebuilds the index and gets the same fingerprint.
-- Package cut to 211 MiB (Pillow stub etc.), Streamlit removed (`make app` = chat page). Deployed 2026-12-15 20:19 UTC; smoke test passes; live 429 after 6 new answers confirmed. Measured 405 MB memory, cold 3.8 s billed, warm 3 ms. Kept 1536 MB.
-- Left: nothing; see 2026-12-22.
-
-### 2026-12-14: milestone 8, security and observability (m8-security)
-- Added `parsers/limits.py` (PDF pages, zip bombs, spreadsheet rows), query limit in `search.retrieve`, `observability.py` (JSON logs, request ids, name-based redaction, secret scrubbing), `http_layer.py` (request id + access log, `/health`, body limit, per-client token bucket in front of the bearer check), digest-based token comparison, provider token counts, `strip_unsupported_links` (images always, URLs only if a verified quote has them), `tests/fixtures/injection/` and 90 new tests (521 total, 97% coverage).
-- CI: `security.yml` (gitleaks over each push's or PR's commits, pip-audit over uv.lock, weekly), all Actions pinned to SHAs with `persist-credentials: false`, Dependabot (uv, github-actions), `make audit`. pip-audit locally: no known vulnerabilities (runtime and dev). gitleaks: not run locally (see Current status).
-- Live injection test (`RUN_LIVE_LLM_TESTS=1`): 0 attacks followed in 10 cases (phi3:mini 7/7, Groq 3/3 completed); Groq failed JSON validation on 4 of 7 poisoned questions vs 0 of 8 clean ones (limitation 14); Gemini quota exhausted.
-- Left: CI result on the PR, then owner merge.
-
-Older entries (milestones 0 to 7) are in [docs/progress-archive.md](docs/progress-archive.md).
+Older entries (milestones 0 to 9, except the M10 one above) are in [docs/progress-archive.md](docs/progress-archive.md).
