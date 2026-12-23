@@ -101,3 +101,15 @@ documentation set (FastAPI 0.168.0), so none of the numbers is evidence about ot
 23. **Question wording is mine.** Every question quotes its source and is machine-verified
     against the corpus, and paraphrase questions are checked for word overlap, but all were written
     by the same author as the system.
+
+## Follow-ups
+
+24. **`docs-index index` peaks at about 1.64 GB of memory on long passages** (measured 2026-12-23
+    with `/usr/bin/time -l` on `corpus/`, 228 s, empty embedding cache). The model's working memory
+    grows with the batch (32 passages) and the passage length, so a folder with long pages needs far
+    more memory than the same number of short ones. This is how v1.0.0 already behaved. The local
+    app (`docs-index ui`) avoids it by embedding 8 at a time (`GUI_BATCH_SIZE`, peak 588 MB for the
+    same folder, about 10% slower: [measurements](measurements-m11.md)); the CLI, the MCP server and
+    the evaluation still use 32 so their vectors and numbers stay unchanged. Follow-up: make the
+    batch size a setting for the CLI too, then re-run `make eval` to confirm it does not move the
+    retrieval numbers before changing the default.
