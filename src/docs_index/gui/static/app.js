@@ -3,7 +3,8 @@
 // or value, never as HTML.
 
 const $ = (id) => document.getElementById(id);
-const state = { folders: [], selected: null, limits: { folders: 10, files: 20000 }, check: null };
+const state = { folders: [], selected: null, limits: { folders: 10, files: 20000 }, check: null,
+  tab: "ask", shown: null, asking: false, cited: null };
 const lastLabel = new Map();
 
 function el(tag, props, ...children) {
@@ -42,6 +43,7 @@ async function api(method, path, body) {
   if (!response.ok) {
     const error = new Error((data && data.message) || "The request failed (" + response.status + ").");
     error.status = response.status;
+    error.code = data && data.error;
     throw error;
   }
   return data;
@@ -83,7 +85,8 @@ function row(list, name, value) {
 function renderFolder() {
   const folder = selectedFolder();
   $("folder-view").hidden = !folder;
-  if (!folder) return;
+  if (!folder) { state.shown = null; return; }
+  if (state.shown !== folder.id) resetAsk(folder.id);
   $("folder-title").textContent = folder.name;
   $("folder-path").textContent = folder.path;
   $("folder-dot").dataset.status = folder.status;
@@ -122,6 +125,7 @@ function renderFolder() {
   $("failed-box").hidden = folder.failed === 0;
   if (folder.failed === 0) $("failed-box").open = false;
   if (folder.rebuilding) $("folder-note").textContent = "Re-indexing: answers are unavailable until it finishes.";
+  renderAskNote(folder);
 }
 
 function note(folder) {
@@ -328,6 +332,237 @@ $("connect-go").addEventListener("click", async () => {
 });
 $("connect").addEventListener("click", openConnect);
 $("connect-empty").addEventListener("click", openConnect);
+
+// ---- tabs ---------------------------------------------------------------------------------
+
+const TABS = ["ask", "dashboard", "history"];
+function setTab(name, focus) {
+  state.tab = name;
+  for (const tab of TABS) {
+    $("tab-" + tab).setAttribute("aria-selected", String(tab === name));
+    $("tab-" + tab).tabIndex = tab === name ? 0 : -1;
+    $("panel-" + tab).hidden = tab !== name;
+  }
+  if (name === "history") loadHistory();
+  if (focus) $("tab-" + name).focus();
+}
+for (const tab of TABS) $("tab-" + tab).addEventListener("click", () => setTab(tab));
+$("tabs").addEventListener("keydown", (event) => {
+  const at = TABS.indexOf(state.tab);
+  const next = { ArrowRight: (at + 1) % 3, ArrowLeft: (at + 2) % 3, Home: 0, End: 2 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  setTab(TABS[next], true);
+});
+
+// ---- ask ----------------------------------------------------------------------------------
+
+const BADGES = { full: "Full answer", partial: "Partial answer", none: "Not found" };
+const NOTICE_KINDS = {
+  no_key: "No API key", provider_failed: "Answer service unavailable", busy: "Busy",
+  rebuilding: "Re-indexing", not_ready: "Not indexed yet", bad_question: "Check the question",
+  cloud_ack_required: "Confirmation needed", model_mismatch: "Re-index needed",
+};
+const INDEXING = ["indexing", "waiting", "starting", "downloading_model"];
+
+function resetAsk(folderId) {
+  state.shown = folderId;
+  state.cited = null;
+  $("result").replaceChildren();
+  $("source").hidden = true;
+  $("question").value = "";
+  $("count").textContent = "0";
+  state.historyLoaded = null;
+  if (state.tab === "history") loadHistory();
+}
+
+function renderAskNote(folder) {
+  let text = "";
+  if (folder.rebuilding) text = "This folder is being re-indexed. Answers are unavailable until it finishes.";
+  else if (INDEXING.includes(folder.status)) text = "This folder is still being indexed. Answers use the files indexed so far.";
+  else if (folder.status === "unavailable") text = "The folder cannot be found right now. Answers still work from the saved index, but files cannot be opened.";
+  $("ask-note").hidden = !text;
+  $("ask-note").textContent = text;
+  $("ask").disabled = state.asking || folder.rebuilding;
+}
+
+function badge(kind, text) { return el("span", { class: "badge " + kind, text }); }
+
+function detailsBlock(info) {
+  const list = el("dl", { class: "about" });
+  row(list, "Best similarity", info.best_similarity.toFixed(3));
+  row(list, "Refusal threshold", info.threshold.toFixed(2) + " (a best similarity below this is refused without asking the model)");
+  row(list, "Answered by", info.answered_by ? info.answered_by + (info.model ? " (" + info.model + ")" : "") : "not asked: refused by the similarity rule");
+  row(list, "Model calls", String(info.llm_calls) + (info.escalated ? ", retried with a stronger model" : ""));
+  row(list, "Time", info.total_seconds + " s in total, " + info.llm_seconds + " s waiting for the model");
+  return el("details", { class: "details" }, el("summary", { text: "Details" }), list);
+}
+
+function renderAnswer(data, saved) {
+  const box = $("result");
+  const card = el("div", { class: "card" });
+  card.append(badge(data.status, BADGES[data.status] || "Not found"));
+  const by = data.answered_by ? " by " + data.answered_by : "";
+  card.append(el("span", { class: "meta", text: " " + (saved ? "saved answer" : "live answer") + by }));
+  if (data.partial_index) card.append(el("p", { class: "small", text: "Answered while this folder was still being indexed." }));
+  card.append(el("p", { class: "answer", text: data.answer }));
+  const cites = data.citations || [];
+  if (cites.length) {
+    card.append(el("h3", { text: "Citations (quotes checked against the source)" }));
+    const list = el("ul", { class: "cites" });
+    for (const cite of cites) {
+      const item = el("li", { class: "cite" });
+      const open = el("button", { type: "button", class: "link", text: cite.file + (cite.location ? " › " + cite.location : "") });
+      open.addEventListener("click", () => showSource(data.folder, cite, open));
+      item.append(open);
+      for (const quote of cite.quotes || []) {
+        const block = el("blockquote");
+        block.append(el("span", { class: "tick", text: "✓ verified quote: " }), document.createTextNode("“" + quote + "”"));
+        item.append(block);
+      }
+      list.append(item);
+    }
+    card.append(list);
+  } else if (data.status === "none") {
+    card.append(el("p", { class: "meta", text: "No passage in this folder answers the question." }));
+  }
+  if (data.details) card.append(detailsBlock(data.details));
+  box.replaceChildren(card);
+  box.setAttribute("aria-busy", "false");
+}
+
+function renderNotice(kind, message) {
+  const card = el("div", { class: "card" }, badge("limit", kind), el("p", { class: "answer", text: message }));
+  $("result").replaceChildren(card);
+  $("result").setAttribute("aria-busy", "false");
+}
+
+async function ask() {
+  const folder = selectedFolder();
+  const question = $("question").value;
+  if (!folder || state.asking) return;
+  state.asking = true;
+  renderAskNote(folder);
+  $("result").setAttribute("aria-busy", "true");
+  $("result").replaceChildren(el("p", { class: "meta", text: "Searching the documents and checking the quotes…" }));
+  $("source").hidden = true;
+  state.historyLoaded = null;
+  try {
+    const data = await api("POST", "/api/ask", { question, scope: folder.id });
+    if (state.selected === folder.id) renderAnswer(data, false);
+    announce("Answer ready: " + (BADGES[data.status] || "Not found"));
+  } catch (error) {
+    if (error.message !== "session" && state.selected === folder.id) {
+      renderNotice(NOTICE_KINDS[error.code] || "Could not answer", error.message);
+    }
+  } finally {
+    state.asking = false;
+    const current = selectedFolder();
+    if (current) renderAskNote(current);
+  }
+}
+
+$("ask-form").addEventListener("submit", (event) => { event.preventDefault(); ask(); });
+$("question").addEventListener("input", () => { $("count").textContent = String($("question").value.length); });
+$("question").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); $("ask-form").requestSubmit(); }
+});
+
+// ---- source preview, open, reveal ------------------------------------------------------
+
+function words(text) { return text.split(/\s+/).filter(Boolean); }
+function escapeRegExp(text) { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+async function showSource(folderId, cite, opener) {
+  state.cited = { folder: folderId, file: cite.file };
+  const panel = $("source");
+  panel.hidden = false;
+  $("source-status").textContent = "";
+  $("source-where").textContent = "Loading…";
+  $("source-text").replaceChildren();
+  const query = "folder=" + encodeURIComponent(folderId) + "&file=" + encodeURIComponent(cite.file) + "&location=" + encodeURIComponent(cite.location || "");
+  let page;
+  try {
+    page = await api("GET", "/api/source?" + query);
+  } catch (error) {
+    if (error.message !== "session") $("source-where").textContent = "The source could not be loaded: " + error.message;
+    return;
+  }
+  $("source-where").textContent = page.file + (page.location ? " › " + page.location : "") +
+    (page.truncated ? " (shortened)" : "") + (page.stale ? " · the file changed since it was indexed" : "");
+  const target = $("source-text");
+  let at = -1, length = 0;
+  for (const quote of cite.quotes || []) {
+    const parts = words(quote).map(escapeRegExp);
+    if (!parts.length) continue;
+    const found = new RegExp(parts.join("\\s+")).exec(page.text);
+    if (found) { at = found.index; length = found[0].length; break; }
+  }
+  if (at < 0) {
+    target.textContent = page.text;
+  } else {
+    const mark = el("mark", { text: page.text.slice(at, at + length) });
+    target.replaceChildren(document.createTextNode(page.text.slice(0, at)), mark, document.createTextNode(page.text.slice(at + length)));
+    mark.scrollIntoView({ block: "nearest" });
+  }
+  $("source-close").onclick = () => { panel.hidden = true; if (opener) opener.focus(); };
+  panel.scrollIntoView({ block: "nearest" });
+}
+
+async function openCited(reveal) {
+  if (!state.cited) return;
+  $("source-status").textContent = "";
+  try {
+    await api("POST", "/api/open", { folder: state.cited.folder, file: state.cited.file, reveal });
+    $("source-status").textContent = reveal ? "Shown in Finder." : "Opened in your default app.";
+  } catch (error) {
+    if (error.message !== "session") $("source-status").textContent = "Could not open it: " + error.message;
+  }
+}
+$("source-open").addEventListener("click", () => openCited(false));
+$("source-reveal").addEventListener("click", () => openCited(true));
+
+// ---- history -------------------------------------------------------------------------------
+
+async function loadHistory() {
+  const folder = selectedFolder();
+  if (!folder) return;
+  let data;
+  try {
+    data = await api("GET", "/api/history?folder=" + encodeURIComponent(folder.id) + "&limit=200");
+  } catch (error) {
+    return;
+  }
+  if (state.selected !== folder.id) return;
+  $("history-empty").hidden = data.entries.length > 0;
+  $("history-clear").hidden = data.entries.length === 0;
+  $("history-list").replaceChildren(...data.entries.map((entry) => {
+    const reopen = el("button", { type: "button", class: "link", text: entry.question });
+    reopen.addEventListener("click", () => {
+      setTab("ask", true);
+      $("question").value = entry.question;
+      $("count").textContent = String(entry.question.length);
+      $("source").hidden = true;
+      renderAnswer(entry.answer, true);
+    });
+    const remove = el("button", { type: "button", text: "Delete", "aria-label": "Delete the question: " + entry.question });
+    remove.addEventListener("click", async () => {
+      try { await api("DELETE", "/api/history/" + entry.id); announce("History entry deleted."); } catch (error) { /* shown on reload */ }
+      loadHistory();
+    });
+    return el("li", {}, el("div", { class: "grow" }, reopen,
+      el("span", { class: "small", text: " " + (BADGES[entry.answer.status] || "Not found") + " · " + fmtDate(entry.created_at) })), remove);
+  }));
+}
+
+$("history-clear").addEventListener("click", async () => {
+  const folder = selectedFolder();
+  if (!folder) return;
+  const yes = await confirmDialog("Clear history for “" + folder.name + "”?", "Every saved question and answer for this folder is deleted. Your files are not touched.", "Clear history");
+  if (!yes) return;
+  try { await api("DELETE", "/api/history?folder=" + encodeURIComponent(folder.id)); announce("History cleared."); } catch (error) { /* ignored */ }
+  loadHistory();
+});
 
 // ---- start -------------------------------------------------------------------------------
 

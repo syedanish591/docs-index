@@ -7,6 +7,7 @@ directories are 0700 and files 0600 (docs/plans/m11-local-gui.md, Security table
 from __future__ import annotations
 
 import os
+import stat
 import sys
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,16 @@ def ensure_data_dir(root: Path) -> Path:
         sub.mkdir(exist_ok=True, mode=DIR_MODE)
         sub.chmod(DIR_MODE)
     return root
+
+
+def env_file_exposed(root: Path) -> Path | None:
+    """``<root>/.env`` when it exists and group or others can read it (never looks inside)."""
+    env = root.expanduser() / ".env"
+    try:
+        mode = env.stat().st_mode
+    except OSError:
+        return None
+    return env if mode & (stat.S_IRGRP | stat.S_IROTH) else None
 
 
 def create_private_file(path: Path) -> None:

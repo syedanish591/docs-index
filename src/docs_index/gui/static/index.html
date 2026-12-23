@@ -32,21 +32,65 @@
           <strong id="folder-label"></strong> <span id="folder-note" class="small"></span></p>
         <p id="folder-warning" class="notice warn" hidden></p>
         <p id="folder-error" class="notice error" hidden></p>
-        <p id="progress-box" hidden>
-          <progress id="folder-progress" max="100" value="0"></progress>
-          <span id="progress-text" class="small"></span>
-        </p>
-        <dl id="stats" class="about"></dl>
-        <div class="actions">
-          <button type="button" id="reindex">Re-index</button>
-          <button type="button" id="pause">Pause sync</button>
-          <button type="button" id="rename">Rename</button>
-          <button type="button" id="remove" class="danger">Remove</button>
+        <div role="tablist" aria-label="Folder views" class="tabs" id="tabs">
+          <button type="button" role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="true">Ask</button>
+          <button type="button" role="tab" id="tab-dashboard" aria-controls="panel-dashboard" aria-selected="false" tabindex="-1">Dashboard</button>
+          <button type="button" role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1">History</button>
         </div>
-        <details id="failed-box">
-          <summary>Files that could not be indexed (<span id="failed-count">0</span>)</summary>
-          <ul id="failed-list" class="plain"></ul>
-        </details>
+
+        <div role="tabpanel" id="panel-ask" aria-labelledby="tab-ask">
+          <p id="ask-note" class="notice warn" hidden></p>
+          <form id="ask-form" autocomplete="off">
+            <label for="question">Your question</label>
+            <div class="row">
+              <textarea id="question" rows="2" maxlength="300" required
+                placeholder="For example: what does the contract say about notice periods?"></textarea>
+              <button type="submit" id="ask" class="primary">Ask</button>
+            </div>
+            <p class="small"><span id="count">0</span> / 300 characters. The question and a few
+              short passages are sent to the answer service (Gemini, then Groq).</p>
+          </form>
+          <section id="result" aria-live="polite" aria-busy="false"></section>
+          <section id="source" hidden aria-labelledby="source-title">
+            <div class="source-head">
+              <h3 id="source-title">Source</h3>
+              <div class="actions">
+                <button type="button" id="source-open">Open file</button>
+                <button type="button" id="source-reveal">Reveal in Finder</button>
+                <button type="button" id="source-close">Close</button>
+              </div>
+            </div>
+            <p id="source-where" class="small path"></p>
+            <p id="source-status" class="small" role="status"></p>
+            <pre id="source-text" tabindex="0"></pre>
+          </section>
+        </div>
+
+        <div role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" hidden>
+          <p id="progress-box" hidden>
+            <progress id="folder-progress" max="100" value="0"></progress>
+            <span id="progress-text" class="small"></span>
+          </p>
+          <dl id="stats" class="about"></dl>
+          <div class="actions">
+            <button type="button" id="reindex">Re-index</button>
+            <button type="button" id="pause">Pause sync</button>
+            <button type="button" id="rename">Rename</button>
+            <button type="button" id="remove" class="danger">Remove</button>
+          </div>
+          <details id="failed-box">
+            <summary>Files that could not be indexed (<span id="failed-count">0</span>)</summary>
+            <ul id="failed-list" class="plain"></ul>
+          </details>
+        </div>
+
+        <div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
+          <div class="actions">
+            <button type="button" id="history-clear" class="danger">Clear this folder's history</button>
+          </div>
+          <p id="history-empty" class="small" hidden>No questions asked in this folder yet.</p>
+          <ul id="history-list" class="plain history"></ul>
+        </div>
       </section>
 
       <section aria-labelledby="about-title" class="install">

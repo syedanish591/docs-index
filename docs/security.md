@@ -115,6 +115,11 @@ The risk is not the internet; it is any web page you visit telling your browser 
 | Connecting a sensitive folder | Refused with a reason: `/`, the home folder itself, hidden folders, `~/Library` (except iCloud Drive and `~/Library/CloudStorage`), system folders, the app's own data folder; symlinks resolved first; nested or overlapping folders refused. The one test-only exemption cannot be reached from the command line, the environment or a setting (ADR 0013) |
 | Data sent to the cloud | Connecting needs `cloud_ack: true`, stored with its date; the dialog says what is sent (the question and a few passages, never files) and to whom |
 | Exhausting the Mac | At most 10 folders and 20,000 supported files per folder (a bounded walk refuses early), existing per-file limits, one indexing job at a time, 64 KiB request bodies, a bounded event queue per open page |
+| Reading files outside a folder (`/api/source`, `/api/open`) | A relative, indexed path only; `..`, absolute paths and backslashes refused; `resolve_inside` on the real path, so a symlink that now leads out of the folder is refused too; the indexer never indexes links that leave the folder; error messages carry no absolute path |
+| Opening runs code (`/api/open`) | Only files in that folder's index; the path is resolved first, then inside-the-folder, regular-file and `.md .txt .pdf .docx .xlsx` are checked on the *target* (a `notes.md` linking to `install.command` is refused); `open` gets an argument list and an absolute path, never a shell |
+| Prompt injection through the ask route | Unchanged from milestone 8 (quoted context, verified quotes, links stripped, no tools); the injection fixtures are asked through `POST /api/ask` in `tests/test_gui_security.py` |
+| Asking a folder with no cloud acknowledgement | `/api/ask` reads the stored acknowledgement on every question and refuses (403) before anything is retrieved or sent |
+| `.env` in the data folder readable by others | Startup prints a warning (path only) and the app sets it to 0600 along with the rest of the data folder |
 | Removing a folder deletes the wrong thing | Remove deletes only that folder's files under `indexes/` and its registry row; a test compares every byte of the connected folder before and after |
 
 **Out of scope: a local program running as you.** It could read your files, your `.env` and the

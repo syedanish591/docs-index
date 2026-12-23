@@ -1,17 +1,19 @@
 """``app.db``: the folders you connected, your chat history and the app's settings.
 
-PR A creates the schema only; later steps add the operations. ``user_version`` carries the schema
-version, so a later migration is one more entry in ``MIGRATIONS``.
+Folder operations (PR B) and chat history operations (PR C) live here. ``user_version`` carries
+the schema version, so a later migration is one more entry in ``MIGRATIONS``.
 """
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 from docs_index.gui.paths import create_private_file
 
@@ -50,6 +52,9 @@ class FolderLimitError(RegistryError):
     """Too many folders are connected."""
 
 
+HISTORY_CAP = 1_000  # entries kept per folder; the oldest go first
+
+
 @dataclass(frozen=True)
 class FolderRecord:
     id: str
@@ -67,6 +72,24 @@ def _record(row: sqlite3.Row | tuple[object, ...]) -> FolderRecord:
 
 
 _SELECT = "SELECT id, name, path, paused, cloud_ack_at, created_at FROM folders"
+
+
+@dataclass(frozen=True)
+class HistoryRecord:
+    id: int
+    folder_id: str | None
+    question: str
+    answer: dict[str, Any]
+    created_at: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "folder": self.folder_id,
+            "question": self.question,
+            "answer": self.answer,
+            "created_at": self.created_at,
+        }
 
 
 class Registry:
@@ -148,3 +171,53 @@ class Registry:
         """Delete the row; its history goes with it (ON DELETE CASCADE)."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+
+    # -- history ---------------------------------------------------------------------------
+
+    def add_history(
+        self, folder_id: str, question: str, answer: dict[str, Any], cap: int = HISTORY_CAP
+    ) -> int:
+        """Save one answered question; keeps only the newest ``cap`` entries of this folder."""
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        with self._lock, self._db:
+            cursor = self._db.execute(
+                "INSERT INTO history (folder_id, question, answer_json, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (folder_id, question, json.dumps(answer, ensure_ascii=False), now),
+            )
+            entry = int(cursor.lastrowid or 0)
+            self._db.execute(
+                "DELETE FROM history WHERE folder_id = ? AND id NOT IN "
+                "(SELECT id FROM history WHERE folder_id = ? ORDER BY id DESC LIMIT ?)",
+                (folder_id, folder_id, cap),
+            )
+        return entry
+
+    def history(self, folder_id: str, limit: int = 50) -> list[HistoryRecord]:
+        """Newest first. An entry whose saved answer cannot be read is skipped, not fatal."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, folder_id, question, answer_json, created_at FROM history "
+                "WHERE folder_id = ? ORDER BY id DESC LIMIT ?",
+                (folder_id, limit),
+            ).fetchall()
+        records: list[HistoryRecord] = []
+        for row in rows:
+            try:
+                answer: object = json.loads(row[3])
+            except ValueError:
+                continue
+            if isinstance(answer, dict):
+                saved = cast("dict[str, Any]", answer)
+                records.append(HistoryRecord(int(row[0]), row[1], str(row[2]), saved, str(row[4])))
+        return records
+
+    def delete_history(self, entry_id: int) -> bool:
+        with self._lock, self._db:
+            return self._db.execute("DELETE FROM history WHERE id = ?", (entry_id,)).rowcount > 0
+
+    def clear_history(self, folder_id: str) -> int:
+        with self._lock, self._db:
+            return self._db.execute(
+                "DELETE FROM history WHERE folder_id = ?", (folder_id,)
+            ).rowcount
